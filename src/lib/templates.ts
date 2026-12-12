@@ -13,44 +13,47 @@ export interface TextTemplate {
   animOut: Overlay["animOut"];
 }
 
-const fade = (ms: number) => ({ kind: "fade" as const, durationUs: ms * 1000 });
+const anim = (kind: Overlay["animIn"]["kind"], ms: number) => ({ kind, durationUs: ms * 1000 });
+const fade = (ms: number) => anim("fade", ms);
+/** Default overlay animation length: quick, so overlays never feel sluggish. */
+export const DEFAULT_ANIM_US = 250_000;
 
 /** Overlay library (never auto-inserted; the creator drags these in — PRD FR-24). */
 export const TEXT_TEMPLATES: TextTemplate[] = [
   {
     id: "title", name: "Title", description: "Large centered title", text: "Lecture Title",
     box: { x: 0.1, y: 0.38, w: 0.8, h: 0.2 }, durationUs: 4_000_000,
-    style: { fontSize: 96, fontWeight: 800 }, animIn: fade(500), animOut: fade(500),
+    style: { fontSize: 96, fontWeight: 800 }, animIn: anim("zoom", 300), animOut: fade(250),
   },
   {
     id: "lower-third", name: "Lower third", description: "Name / topic strip", text: "Your Name · Topic",
     box: { x: 0.04, y: 0.78, w: 0.42, h: 0.1 }, durationUs: 5_000_000,
     style: { fontSize: 44, fontWeight: 700, align: "left", bgOpacity: 0.72, bgColor: "#111827", bgRadius: 14, padding: 22, shadow: false },
-    animIn: { kind: "slideLeft", durationUs: 450_000 }, animOut: fade(350),
+    animIn: anim("slideLeft", 280), animOut: fade(200),
   },
   {
     id: "chapter", name: "Chapter label", description: "Small topic tag, top-left", text: "Part 2 · Bean Scopes",
     box: { x: 0.03, y: 0.04, w: 0.3, h: 0.07 }, durationUs: 4_000_000,
     style: { fontSize: 32, fontWeight: 600, align: "left", bgOpacity: 0.85, bgColor: "#5b8cff", bgRadius: 10, padding: 16, shadow: false },
-    animIn: { kind: "slideUp", durationUs: 400_000 }, animOut: fade(300),
+    animIn: anim("slideUp", 250), animOut: fade(200),
   },
   {
     id: "callout", name: "Callout", description: "Highlight note", text: "Important: singleton is the default scope",
     box: { x: 0.25, y: 0.08, w: 0.5, h: 0.1 }, durationUs: 5_000_000,
     style: { fontSize: 40, fontWeight: 700, bgOpacity: 0.9, bgColor: "#f59e0b", color: "#111111", bgRadius: 12, padding: 18, shadow: false },
-    animIn: fade(300), animOut: fade(300),
+    animIn: anim("zoom", 250), animOut: fade(200),
   },
   {
     id: "caption", name: "Caption", description: "Subtitle-style line", text: "यहाँ से कोड शुरू करते हैं",
     box: { x: 0.15, y: 0.86, w: 0.7, h: 0.08 }, durationUs: 3_000_000,
     style: { fontSize: 42, fontWeight: 600, bgOpacity: 0.6, bgColor: "#000000", bgRadius: 8, padding: 14, shadow: false },
-    animIn: fade(200), animOut: fade(200),
+    animIn: fade(150), animOut: fade(150),
   },
   {
     id: "outline", name: "Bold outline", description: "Outlined headline", text: "Let's code!",
     box: { x: 0.2, y: 0.4, w: 0.6, h: 0.16 }, durationUs: 3_000_000,
     style: { fontSize: 88, fontWeight: 900, outlineWidth: 4, outlineColor: "#111111", color: "#ffd84d", shadow: true },
-    animIn: { kind: "slideUp", durationUs: 400_000 }, animOut: fade(300),
+    animIn: anim("blur", 300), animOut: anim("blur", 250),
   },
 ];
 
@@ -69,7 +72,7 @@ export function imageOverlay(id: string, path: string, aspect: number, startUs: 
   const name = path.split(/[\\/]/).pop() ?? "Image";
   return {
     id, kind: "image", name, track, startUs, endUs: startUs + 5_000_000,
-    x: 0.72, y: 0.06, w, h, opacity: 1, animIn: fade(300), animOut: fade(300),
+    x: 0.72, y: 0.06, w, h, opacity: 1, animIn: fade(250), animOut: fade(200),
     style: { radius: 12, borderColor: "#ffffff", borderWidth: 0, fit: "contain" },
     text: null, imagePath: path, rasterPath: null,
   };

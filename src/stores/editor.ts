@@ -44,6 +44,8 @@ interface EditorStore {
   redo: () => Promise<void>;
   resolve: (id: string, approve: boolean) => Promise<void>;
   approveAll: () => Promise<void>;
+  /** Approves the listed pending pause suggestions one by one (each is its own undo step). */
+  approvePauses: (ids: string[]) => Promise<void>;
   importPaths: (paths: string[]) => Promise<void>;
   setSelection: (s: Selection) => void;
   setPlayhead: (us: number) => void;
@@ -159,6 +161,25 @@ export const useEditor = create<EditorStore>((set, get) => ({
       if (isStale(e)) await get().refresh();
       toast.error(errorMessage(e));
     }
+  },
+
+  approvePauses: async (ids) => {
+    let ok = 0;
+    for (const id of ids) {
+      const { project, snapshot, suggestions } = get();
+      if (!project || !snapshot) return;
+      if (suggestions.find((s) => s.id === id)?.status !== "pending") continue;
+      try {
+        const r = await api.resolveSuggestion(project.id, id, true, snapshot.seq);
+        set({ snapshot: r.snapshot, suggestions: r.suggestions });
+        ok++;
+      } catch (e) {
+        if (isStale(e)) await get().refresh();
+        toast.error(`Stopped after ${ok} pause(s): ${errorMessage(e)}`);
+        return;
+      }
+    }
+    toast.success(`${ok} pause(s) applied. Undo (⌘Z) reverts them one at a time.`);
   },
 
   importPaths: async (paths) => {

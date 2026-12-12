@@ -180,6 +180,30 @@ fn codec_args(
 }
 
 /// ffmpeg expression: eased 0→1 progress of the in-animation, eased 0→1 of out.
+/// Gaussian blur strength for blur animations at 1080p (scaled with frame height). Mirrors src/lib/anim.ts.
+pub const BLUR_SIGMA_1080: f64 = 14.0;
+/// Zoom animation: scale from/to this fraction. Mirrors src/lib/anim.ts.
+pub const ZOOM_FROM: f64 = 0.85;
+
+fn zoom_scale_expr(o: &Overlay, end: i64) -> String {
+    let mut f = Vec::new();
+    if o.anim_in.kind == AnimKind::Zoom && o.anim_in.duration_us > 0 {
+        f.push(format!(
+            "({ZOOM_FROM}+{}*{})",
+            1.0 - ZOOM_FROM,
+            ease_in_expr(o.start_us, o.anim_in.duration_us)
+        ));
+    }
+    if o.anim_out.kind == AnimKind::Zoom && o.anim_out.duration_us > 0 {
+        f.push(format!(
+            "(1-{}*{})",
+            1.0 - ZOOM_FROM,
+            ease_out_expr(end - o.anim_out.duration_us, o.anim_out.duration_us)
+        ));
+    }
+    if f.is_empty() { "1".into() } else { f.join("*") }
+}
+
 fn ease_in_expr(start: i64, dur: i64) -> String {
     format!("(1-pow(1-clip((t-{})/{},0,1),3))", s(start), s(dur.max(1)))
 }
@@ -266,7 +290,15 @@ pub fn compile(
         let a = assets
             .get(&p.asset_id)
             .ok_or_else(|| AppError::NotFound(format!("Missing media for part {}", i + 1)))?;
-        let r = p.source_out_us - p.source_in_us;
+        let src_len = p.source_out_us - p.source_in_us;
+        let r = p.out_end_us - p.out_start_us; // output length (after speed)
+        let sped = p.speed > 1.0;
+        let vspeed = if sped {
+            format!(",setpts=PTS/{:.6}", p.speed)
+        } else {
+            String::new()
+        };
+        let aspeed = if sped { format!(",atempo={:.6}", p.speed) } else { String::new() };
         // Join smoothing: soft fades over non-speech padding only (linear, mirrored in preview).
         let mut env = String::new();
         if p.audio_lead_fade_us > 0 {
@@ -279,20 +311,20 @@ pub fn compile(
             "-ss".into(),
             s(p.source_in_us),
             "-t".into(),
-            s(r),
+            s(src_len),
             "-i".into(),
             a.path.display().to_string(),
         ]);
         let _ = writeln!(
             f,
-            "[{i}:v:0]setpts=PTS-STARTPTS,fps={fps_expr},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,trim=duration={}[v{i}];",
+            "[{i}:v:0]setpts=PTS-STARTPTS{vspeed},fps={fps_expr},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,trim=duration={},settb=AVTB[v{i}];",
             s(r)
         );
         match a.info.audio.get(audio_index.min(a.info.audio.len().saturating_sub(1))) {
             Some(tr) if !a.info.audio.is_empty() => {
                 let _ = writeln!(
                     f,
-                    "[{i}:a:{}]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={},atrim=duration={}{env}[a{i}];",
+                    "[{i}:a:{}]asetpts=PTS-STARTPTS{aspeed},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={},atrim=duration={}{env}[a{i}];",
                     tr.audio_index,
                     s(r),
                     s(r)
@@ -306,14 +338,19 @@ pub fn compile(
     }
 
     let (mut cv, mut ca) = ("v0".to_string(), "a0".to_string());
-    let retained = |k: usize| l.parts[k].source_out_us - l.parts[k].source_in_us;
+    let retained = |k: usize| l.parts[k].out_end_us - l.parts[k].out_start_us;
     let mut cur_len = retained(0);
     for (j, jl) in l.joins.iter().enumerate() {
         let next = j + 1;
         let nr = retained(next);
         let (ov, oa) = (format!("vx{j}"), format!("ax{j}"));
         if jl.effective_us > 0 {
-            let tr = if jl.kind == JoinKind::Dip { "fadeblack" } else { "fade" };
+            let tr = match jl.kind {
+                JoinKind::Dip => "fadeblack",
+                JoinKind::Zoom => "zoomin",
+                JoinKind::Blur => "hblur",
+                _ => "fade",
+            };
             let _ = writeln!(
                 f,
                 "[{cv}][v{next}]xfade=transition={tr}:duration={}:offset={}[{ov}];",
@@ -384,22 +421,85 @@ pub fn compile(
         let pw = even(o.w * w as f64);
         let ph = even(o.h * h as f64);
         let end = o.end_us.min(total);
-        let mut chain = vec![format!("format=rgba,scale={pw}:{ph}")];
+        let out_start = end - o.anim_out.duration_us;
+        let has_in = |k: AnimKind| o.anim_in.kind == k && o.anim_in.duration_us > 0;
+        let has_out = |k: AnimKind| o.anim_out.kind == k && o.anim_out.duration_us > 0;
+        let zoom = has_in(AnimKind::Zoom) || has_out(AnimKind::Zoom);
+        let mut chain = vec!["format=rgba".to_string()];
+        if zoom {
+            let sc = zoom_scale_expr(o, end);
+            chain.push(format!("scale=w='max(2,{pw}*{sc})':h='max(2,{ph}*{sc})':eval=frame"));
+        } else {
+            chain.push(format!("scale={pw}:{ph}"));
+        }
         if o.opacity < 0.999 {
             chain.push(format!("colorchannelmixer=aa={:.3}", o.opacity));
         }
+        let blur_in = has_in(AnimKind::Blur);
+        let blur_out = has_out(AnimKind::Blur);
+        let (mut x, mut y) = overlay_position(o, w, h);
+        if zoom {
+            // Keep the box centred while it scales (overlay `w`/`h` = current overlay size).
+            x = format!("{x}+({pw}-w)/2");
+            y = format!("{y}+({ph}-h)/2");
+        }
+        // Sharp copy: alpha fades for every animated edge.
+        let mut sharp = Vec::new();
         if o.anim_in.kind != AnimKind::None && o.anim_in.duration_us > 0 {
-            chain.push(format!("fade=t=in:st={}:d={}:alpha=1", s(o.start_us), s(o.anim_in.duration_us)));
+            sharp.push(format!("fade=t=in:st={}:d={}:alpha=1", s(o.start_us), s(o.anim_in.duration_us)));
         }
         if o.anim_out.kind != AnimKind::None && o.anim_out.duration_us > 0 {
-            chain.push(format!(
-                "fade=t=out:st={}:d={}:alpha=1",
-                s(end - o.anim_out.duration_us),
-                s(o.anim_out.duration_us)
-            ));
+            sharp.push(format!("fade=t=out:st={}:d={}:alpha=1", s(out_start), s(o.anim_out.duration_us)));
         }
-        let _ = writeln!(f, "[{idx}:v]{}[ov{k}];", chain.join(","));
-        let (x, y) = overlay_position(o, w, h);
+        let sharp_s = if sharp.is_empty() { "null".to_string() } else { sharp.join(",") };
+        let sigma = (BLUR_SIGMA_1080 * h as f64 / 1080.0).max(1.0);
+        let branches = 1 + blur_in as usize + blur_out as usize;
+        if branches == 1 {
+            let _ = writeln!(f, "[{idx}:v]{},{sharp_s}[ov{k}];", chain.join(","));
+        } else {
+            let mut labels = format!("[ovs{k}]");
+            if blur_in {
+                labels.push_str(&format!("[ovbi{k}]"));
+            }
+            if blur_out {
+                labels.push_str(&format!("[ovbo{k}]"));
+            }
+            let _ = writeln!(f, "[{idx}:v]{},split={branches}{labels};", chain.join(","));
+            let _ = writeln!(f, "[ovs{k}]{sharp_s}[ov{k}];");
+            // Blurred copies cross-dissolve with the sharp one (blurred → sharp in, sharp → blurred out).
+            if blur_in {
+                let _ = writeln!(
+                    f,
+                    "[ovbi{k}]gblur=sigma={sigma:.2},fade=t=out:st={}:d={}:alpha=1[ovbi{k}f];",
+                    s(o.start_us),
+                    s(o.anim_in.duration_us)
+                );
+                let nb = format!("vbi{k}");
+                let _ = writeln!(
+                    f,
+                    "[{base}][ovbi{k}f]overlay=x='{x}':y='{y}':eval=frame:enable='between(t,{},{})'[{nb}];",
+                    s(o.start_us),
+                    s(o.start_us + o.anim_in.duration_us)
+                );
+                base = nb;
+            }
+            if blur_out {
+                let _ = writeln!(
+                    f,
+                    "[ovbo{k}]gblur=sigma={sigma:.2},fade=t=in:st={}:d={}:alpha=1[ovbo{k}f];",
+                    s(out_start),
+                    s(o.anim_out.duration_us)
+                );
+                let nb = format!("vbo{k}");
+                let _ = writeln!(
+                    f,
+                    "[{base}][ovbo{k}f]overlay=x='{x}':y='{y}':eval=frame:enable='between(t,{},{})'[{nb}];",
+                    s(out_start),
+                    s(end)
+                );
+                base = nb;
+            }
+        }
         let out = format!("vo{k}");
         let _ = writeln!(
             f,
@@ -483,6 +583,7 @@ mod tests {
                 source_in_us: 1_000_000,
                 source_out_us: 9_000_000,
                 asset_duration_us: 10_000_000,
+                speed: 1.0,
             },
             Part {
                 id: "p2".into(),
@@ -490,6 +591,7 @@ mod tests {
                 source_in_us: 500_000,
                 source_out_us: 9_500_000,
                 asset_duration_us: 10_000_000,
+                speed: 1.0,
             },
         ];
         let mut t = apply(

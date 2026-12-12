@@ -7,7 +7,7 @@ use lcwd_studio_lib::analysis::edge;
 use lcwd_studio_lib::media::probe;
 use lcwd_studio_lib::render::{compile, export};
 use lcwd_studio_lib::settings::TrimSettings;
-use lcwd_studio_lib::timeline::{self, Join, JoinKind, Op, Part, SpeechBounds, Timeline};
+use lcwd_studio_lib::timeline::{self, Anim, AnimKind, Join, JoinKind, Op, Overlay, OverlayKind, Part, SpeechBounds, Timeline};
 use lcwd_studio_lib::tools;
 use sha2::Digest;
 use std::collections::HashMap;
@@ -62,7 +62,7 @@ fn analyze(tools: &tools::Tools, p: &Path, ts: &TrimSettings) -> (probe::MediaIn
         w: 1.0,
         h: 1.0,
     }];
-    let (a, peaks) = edge::analyze(tools, p, &info, ts, &masks, &|| false).unwrap();
+    let (a, peaks) = edge::analyze(tools, p, &info, ts, &Default::default(), &masks, &|| false).unwrap();
     assert!(!peaks.is_empty());
     (info, a)
 }
@@ -76,6 +76,7 @@ fn build_timeline(items: &[(String, &probe::MediaInfo, &edge::EdgeAnalysis)], jo
             source_in_us: 0,
             source_out_us: info.duration_us,
             asset_duration_us: info.duration_us,
+            speed: 1.0,
         })
         .collect();
     let mut t = timeline::apply(
@@ -95,7 +96,7 @@ fn build_timeline(items: &[(String, &probe::MediaInfo, &edge::EdgeAnalysis)], jo
         for p in &a.proposals {
             if p.kind == "trim_start" {
                 i = p.end_us;
-            } else {
+            } else if p.kind == "trim_end" {
                 o = p.start_us;
             }
         }
@@ -209,6 +210,157 @@ fn synthetic_three_parts_trim_join_export() {
     );
 }
 
+/// Speed-up gap, zoom and blur joins, zoom/blur overlay animations: the real
+/// ffmpeg graph must render and validate (durations match the layout).
+#[test]
+fn synthetic_speed_zoom_blur_export() {
+    let Ok(tools) = tools::resolve(None, None) else {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let ts = TrimSettings::default();
+    let mut analyzed = Vec::new();
+    for (k, (l, sp_, t, f)) in [(1.0, 8.0, 1.5, 440), (1.0, 5.0, 1.5, 660), (1.0, 5.0, 1.5, 550)]
+        .iter()
+        .enumerate()
+    {
+        let p = dir.path().join(format!("p{k}.mp4"));
+        make_clip(&tools, &p, *l, *sp_, *t, *f);
+        let (info, a) = analyze(&tools, &p, &ts);
+        analyzed.push((format!("a{k}"), p, info, a));
+    }
+    let items: Vec<(String, &probe::MediaInfo, &edge::EdgeAnalysis)> = analyzed.iter().map(|(id, _, i, a)| (id.clone(), i, a)).collect();
+    let (mut t, sp) = build_timeline(
+        &items,
+        Join {
+            kind: JoinKind::Crossfade,
+            duration_us: 400_000,
+        },
+    );
+    t = timeline::apply(
+        &t,
+        &Op::SetJoin {
+            index: 0,
+            kind: JoinKind::Zoom,
+            duration_us: 400_000,
+        },
+    )
+    .unwrap();
+    t = timeline::apply(
+        &t,
+        &Op::SetJoin {
+            index: 1,
+            kind: JoinKind::Blur,
+            duration_us: 400_000,
+        },
+    )
+    .unwrap();
+    // Speed up 3–7 s of part 1 at 4× (a "silent typing" stand-in).
+    let first = t.parts[0].id.clone();
+    t = timeline::apply(
+        &t,
+        &Op::SpeedRange {
+            part_id: first,
+            start_us: 3_000_000,
+            end_us: 7_000_000,
+            speed: 4.0,
+            mid_part_id: "mid".into(),
+            right_part_id: "right".into(),
+        },
+    )
+    .unwrap();
+    let png = dir.path().join("ov.png");
+    let st = Command::new(&tools.ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=white@0.8:s=200x60,format=rgba",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&png)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let ov = |id: &str, a: AnimKind, b: AnimKind, s0: i64| Overlay {
+        id: id.into(),
+        kind: OverlayKind::Text,
+        name: id.into(),
+        track: 0,
+        start_us: s0,
+        end_us: s0 + 2_000_000,
+        x: 0.1,
+        y: 0.1,
+        w: 0.4,
+        h: 0.15,
+        opacity: 1.0,
+        anim_in: Anim {
+            kind: a,
+            duration_us: 300_000,
+        },
+        anim_out: Anim {
+            kind: b,
+            duration_us: 250_000,
+        },
+        style: serde_json::json!({}),
+        text: Some("x".into()),
+        image_path: None,
+        raster_path: Some(png.display().to_string()),
+    };
+    t = timeline::apply(
+        &t,
+        &Op::AddOverlay {
+            overlay: ov("z", AnimKind::Zoom, AnimKind::Zoom, 500_000),
+        },
+    )
+    .unwrap();
+    t = timeline::apply(
+        &t,
+        &Op::AddOverlay {
+            overlay: ov("b", AnimKind::Blur, AnimKind::Blur, 3_000_000),
+        },
+    )
+    .unwrap();
+    let layout = timeline::compute_layout(&t, &sp);
+    let mid = layout.parts.iter().find(|p| p.part_id == "mid").unwrap();
+    assert_eq!(mid.out_end_us - mid.out_start_us, 1_000_000);
+    let assets: HashMap<String, compile::AssetRef> = analyzed
+        .iter()
+        .map(|(id, p, info, _)| {
+            (
+                id.clone(),
+                compile::AssetRef {
+                    path: p.clone(),
+                    info: info.clone(),
+                },
+            )
+        })
+        .collect();
+    let es = compile::ExportSettings {
+        encoder: "software".into(),
+        quality: "small".into(),
+        ..Default::default()
+    };
+    let c = compile::compile(&t, &layout, &assets, 0, &es, false, false).unwrap();
+    for needle in ["setpts=PTS/4", "atempo=4", "zoomin", "hblur", "gblur", "eval=frame"] {
+        assert!(c.filter.contains(needle), "missing {needle}");
+    }
+    let out = dir.path().join("fx.mp4");
+    let v = render_and_validate(&tools, &c, &out, true);
+    assert!(v.ok, "{:?}", v.problems);
+    eprintln!(
+        "fx export: expected {:.3}s, video {:.3}s, audio {:.3}s",
+        c.expected_us as f64 / 1e6,
+        v.video_duration_us as f64 / 1e6,
+        v.audio_duration_us as f64 / 1e6
+    );
+}
+
 fn sha(p: &Path) -> String {
     let mut h = sha2::Sha256::new();
     let mut f = std::fs::File::open(p).unwrap();
@@ -235,7 +387,7 @@ fn real_lecture_12() {
     for (k, f) in files.iter().enumerate() {
         let t0 = Instant::now();
         let info = probe::probe(&tools, f).unwrap();
-        let (a, _) = edge::analyze(&tools, f, &info, &ts, &masks, &|| false).unwrap();
+        let (a, _) = edge::analyze(&tools, f, &info, &ts, &Default::default(), &masks, &|| false).unwrap();
         eprintln!(
             "PART {} ({}): dur {:.2}s levels {:?} speech {:?}..{:?} [{:.1}s]",
             k + 1,
@@ -248,7 +400,26 @@ fn real_lecture_12() {
             a.speech_end_us.map(|v| v as f64 / 1e6),
             t0.elapsed().as_secs_f64()
         );
-        for p in &a.proposals {
+        let gaps: Vec<_> = a.proposals.iter().filter(|p| p.kind == "silent_gap").collect();
+        let typing = gaps.iter().filter(|p| p.screen.as_ref().is_some_and(|s| s.active)).count();
+        let total: i64 = gaps.iter().map(|p| p.end_us - p.start_us).sum();
+        let longest = gaps.iter().map(|p| p.end_us - p.start_us).max().unwrap_or(0);
+        eprintln!(
+            "   GAPS: {} suggestions ({} with screen activity), total {:.1}s removable, longest {:.1}s",
+            gaps.len(),
+            typing,
+            total as f64 / 1e6,
+            longest as f64 / 1e6
+        );
+        for p in gaps.iter().take(6) {
+            eprintln!(
+                "     gap {:.2}–{:.2}s | {}",
+                p.start_us as f64 / 1e6,
+                p.end_us as f64 / 1e6,
+                p.reason
+            );
+        }
+        for p in a.proposals.iter().filter(|p| p.kind != "silent_gap") {
             eprintln!(
                 "   {} {:.2}–{:.2}s review={} | {}",
                 p.kind,

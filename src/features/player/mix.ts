@@ -1,7 +1,9 @@
 /**
  * Pure preview mixing math: which parts are active at an output time and with
  * what opacity/volume. Mirrors render/compile.rs (xfade fade|fadeblack +
- * acrossfade, fade/afade at lecture start/end).
+ * acrossfade, fade/afade at lecture start/end). zoomin/hblur joins are a
+ * visual approximation (scale / CSS blur); timing and audio are exact.
+ * Sped-up parts map output→source time through `speed`.
  */
 import type { Layout } from "@/ipc/types";
 
@@ -10,12 +12,18 @@ export interface ActivePart {
   sourceUs: number;
   opacity: number; // video alpha for this layer
   volume: number; // 0..1
+  scale: number; // CSS scale (zoom join), 1 = none
+  blur: number; // blur as a fraction of frame height (blur join), 0 = none
+  rate: number; // playbackRate (part speed)
 }
 
 export interface Mix {
   layers: ActivePart[]; // bottom → top
   black: number; // alpha of a black layer above the video
 }
+
+/** Peak blur of a blur join, fraction of frame height (approximation of xfade hblur). */
+export const BLUR_JOIN = 0.02;
 
 const c01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -28,8 +36,10 @@ export function mixAt(l: Layout, t: number): Mix {
     if (tt >= l.parts[i].outStartUs && tt < l.parts[i].outEndUs) { idx = i; break; }
   }
   if (idx < 0) idx = tt < l.parts[0].outStartUs ? 0 : n - 1;
-  const src = (i: number) => l.parts[i].sourceInUs + (tt - l.parts[i].outStartUs);
-  let layers: ActivePart[] = [{ index: idx, sourceUs: src(idx), opacity: 1, volume: 1 }];
+  const src = (i: number) => l.parts[i].sourceInUs + Math.round((tt - l.parts[i].outStartUs) * (l.parts[i].speed || 1));
+  const layer = (i: number, opacity: number, volume: number, extra: Partial<ActivePart> = {}): ActivePart =>
+    ({ index: i, sourceUs: src(i), opacity, volume, scale: 1, blur: 0, rate: l.parts[i].speed || 1, ...extra });
+  let layers: ActivePart[] = [layer(idx, 1, 1)];
   let black = 0;
 
   // In the overlap with the previous part?
@@ -40,14 +50,19 @@ export function mixAt(l: Layout, t: number): Mix {
       const prog = c01((tt - j.outStartUs) / j.effectiveUs);
       if (j.kind === "dip") {
         if (prog < 0.5) {
-          layers = [{ index: idx - 1, sourceUs: src(idx - 1), opacity: 1, volume: 1 - prog }, { index: idx, sourceUs: src(idx), opacity: 0, volume: prog }];
+          layers = [layer(idx - 1, 1, 1 - prog), layer(idx, 0, prog)];
           black = prog * 2;
         } else {
-          layers = [{ index: idx - 1, sourceUs: src(idx - 1), opacity: 0, volume: 1 - prog }, { index: idx, sourceUs: src(idx), opacity: 1, volume: prog }];
+          layers = [layer(idx - 1, 0, 1 - prog), layer(idx, 1, prog)];
           black = (1 - prog) * 2;
         }
+      } else if (j.kind === "zoom") {
+        layers = [layer(idx - 1, 1, 1 - prog, { scale: 1 + prog }), layer(idx, prog, prog)];
+      } else if (j.kind === "blur") {
+        const b = BLUR_JOIN * (1 - Math.abs(2 * prog - 1));
+        layers = [layer(idx - 1, 1, 1 - prog, { blur: b }), layer(idx, prog, prog, { blur: b })];
       } else {
-        layers = [{ index: idx - 1, sourceUs: src(idx - 1), opacity: 1, volume: 1 - prog }, { index: idx, sourceUs: src(idx), opacity: prog, volume: prog }];
+        layers = [layer(idx - 1, 1, 1 - prog), layer(idx, prog, prog)];
       }
     }
   }
@@ -73,6 +88,11 @@ export function mixAt(l: Layout, t: number): Mix {
   });
   return { layers, black: c01(black) };
 }
+
+/** Output time of a source time inside a laid-out part (speed-aware). */
+export const sourceToOutput = (p: Layout["parts"][number], srcUs: number) => p.outStartUs + (srcUs - p.sourceInUs) / (p.speed || 1);
+/** Source time of an output time inside a laid-out part (speed-aware). */
+export const outputToSource = (p: Layout["parts"][number], outUs: number) => p.sourceInUs + (outUs - p.outStartUs) * (p.speed || 1);
 
 /** Index of the next part whose start is within `lookaheadUs` of t (for preloading). */
 export function upcoming(l: Layout, t: number, lookaheadUs: number): number | null {

@@ -6,6 +6,8 @@ import { useEditor } from "@/stores/editor";
 import type { Viewport } from "./Timeline";
 import { LABEL_W, VIDEO_ROW_H, snapUs } from "./geometry";
 import { splitAtOutput } from "./actions";
+import { outputToSource, sourceToOutput } from "@/features/player/mix";
+import { JOIN_LABEL } from "@/features/transitions/TransitionsPanel";
 
 const MIN_RETAINED_US = 500_000;
 const STRIP_H = VIDEO_ROW_H - 22;
@@ -39,7 +41,7 @@ function SuggestionZones({ sugg, inUs, outUs, pps }: { sugg: Suggestion[]; inUs:
         const a = Math.max(s.startUs, inUs), b = Math.min(s.endUs, outUs);
         if (b - a < 20_000) return null;
         return (
-          <div key={s.id} title={`${s.kind === "trim_start" ? "Silent start" : "Silent end"} ${(s.endUs - s.startUs) / 1e6}s — ${s.needsReview ? "needs review" : "safe to trim"}`}
+          <div key={s.id} title={`${s.kind === "trim_start" ? "Silent start" : s.kind === "trim_end" ? "Silent end" : "Silent pause"} ${((s.endUs - s.startUs) / 1e6).toFixed(1)}s — ${s.needsReview ? "needs review" : "safe to trim"}`}
             onPointerDown={(e) => { e.stopPropagation(); setLeftTab("review"); }}
             className={cn("absolute bottom-0 top-[18px] z-[2] cursor-pointer border-x border-white/20", s.needsReview ? "hatch-review" : "hatch-remove")}
             style={{ left: ((a - inUs) / 1e6) * pps, width: Math.max(2, ((b - a) / 1e6) * pps) }} />
@@ -72,10 +74,10 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
     const speech = asset?.analysis;
     const targets = [speech?.speechStartUs, speech?.speechEndUs, 0, part.assetDurationUs].filter((v): v is number => typeof v === "number");
     // Also snap to the playhead (converted into this part's source time).
-    targets.push(p.sourceInUs + (st.playheadUs - p.outStartUs));
+    targets.push(outputToSource(p, st.playheadUs));
     let cur: TrimDraft = { partId: p.partId, inUs: part.sourceInUs, outUs: part.sourceOutUs, snapped: null };
     const move = (ev: PointerEvent) => {
-      const d = ((ev.clientX - sx) / pps) * 1e6;
+      const d = ((ev.clientX - sx) / pps) * 1e6 * (p.speed || 1);
       if (side === "in") {
         const raw = Math.min(Math.max(0, part.sourceInUs + d), part.sourceOutUs - MIN_RETAINED_US);
         const s = snapUs(raw, targets, pps, st.snapping);
@@ -129,8 +131,10 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
         const d = draft?.partId === p.partId ? draft : null;
         const inUs = d ? d.inUs : p.sourceInUs;
         const outUs = d ? d.outUs : p.sourceOutUs;
-        const left = x(p.outStartUs + (inUs - p.sourceInUs));
-        const width = Math.max(4, x(outUs - inUs));
+        const speed = p.speed || 1;
+        const spps = pps / speed; // pixels per source second
+        const left = x(sourceToOutput(p, inUs));
+        const width = Math.max(4, x((outUs - inUs) / speed));
         const selected = selection?.type === "part" && selection.id === p.partId;
         const sugg = suggestions.filter((s) => s.assetId === p.assetId && s.status === "pending");
         const trimmedIn = inUs > 20_000, trimmedOut = asset ? asset.durationUs - outUs > 20_000 : false;
@@ -150,10 +154,11 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
             <div className="absolute inset-x-0 top-0 z-[3] flex h-[18px] items-center gap-1.5 bg-[#22304a] px-1.5 text-[10px]">
               <span className="font-semibold text-accent">{i + 1}</span>
               <span className="truncate text-fg/90">{asset?.displayName ?? "Missing"}</span>
-              <span className="ml-auto shrink-0 text-faint tabular-nums">{((outUs - inUs) / 1e6).toFixed(1)}s</span>
+              {speed !== 1 && <span className="shrink-0 rounded bg-amber-400/90 px-1 font-semibold text-black" title={`Plays ${speed}× faster (silent gap)`}>{speed}×</span>}
+              <span className="ml-auto shrink-0 text-faint tabular-nums">{((outUs - inUs) / speed / 1e6).toFixed(1)}s</span>
             </div>
-            {asset && <Filmstrip asset={asset} inUs={inUs} pps={pps} left={left} width={width} vp={vp} />}
-            <SuggestionZones sugg={sugg} inUs={inUs} outUs={outUs} pps={pps} />
+            {asset && <Filmstrip asset={asset} inUs={inUs} pps={spps} left={left} width={width} vp={vp} />}
+            <SuggestionZones sugg={sugg} inUs={inUs} outUs={outUs} pps={spps} />
             {trimmedIn && <div className="absolute bottom-0 left-0 top-[18px] z-[2] w-1 bg-keep/70" title="Start trimmed" />}
             {trimmedOut && <div className="absolute bottom-0 right-0 top-[18px] z-[2] w-1 bg-keep/70" title="End trimmed" />}
             {tool === "select" && <>
@@ -179,7 +184,7 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
         }
         return (
           <button key={i} onPointerDown={(e) => { e.stopPropagation(); sel(); }}
-            title={`${j.kind === "dip" ? "Dip to black" : "Crossfade"} ${(j.effectiveUs / 1e6).toFixed(2)}s${j.clamped ? " (shortened to protect speech)" : ""}`}
+            title={`${JOIN_LABEL[j.kind]} ${(j.effectiveUs / 1e6).toFixed(2)}s${j.clamped ? " (shortened to protect speech)" : ""}`}
             className={cn("absolute bottom-1 top-[22px] z-[6] rounded-sm border", selected ? "border-white" : "border-transition/80", j.clamped && "border-dashed")}
             style={{ left: x(j.outStartUs), width: Math.max(8, x(j.effectiveUs)), background: j.kind === "dip" ? "linear-gradient(90deg,rgba(168,124,255,.5),rgba(0,0,0,.85),rgba(168,124,255,.5))" : "linear-gradient(135deg,rgba(168,124,255,.15),rgba(168,124,255,.55))" }}>
             <span className="absolute left-1/2 top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-transition" />

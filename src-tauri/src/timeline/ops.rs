@@ -41,6 +41,24 @@ pub enum Op {
     DeletePart {
         part_id: String,
     },
+    /// Remove source range [start, end) from inside a part (approved silent gap).
+    /// The part is split around it with a cut join; `new_part_id` names the right piece.
+    RemoveRange {
+        part_id: String,
+        start_us: Us,
+        end_us: Us,
+        new_part_id: String,
+    },
+    /// Play source range [start, end) of a part faster: it becomes its own part
+    /// with `speed`, joined to its neighbours by cuts.
+    SpeedRange {
+        part_id: String,
+        start_us: Us,
+        end_us: Us,
+        speed: f64,
+        mid_part_id: String,
+        right_part_id: String,
+    },
     ReorderParts {
         part_ids: Vec<String>,
     },
@@ -70,6 +88,8 @@ impl Op {
             Op::SetJoinPause { .. } => "Change pause between parts".into(),
             Op::SplitPart { .. } => "Split part".into(),
             Op::DeletePart { .. } => "Delete part".into(),
+            Op::RemoveRange { .. } => "Cut silent gap".into(),
+            Op::SpeedRange { speed, .. } => format!("Speed up silent gap {speed}×"),
             Op::ReorderParts { .. } => "Reorder parts".into(),
             Op::AddOverlay { overlay } => format!("Add {}", overlay.name),
             Op::UpdateOverlay { overlay } => format!("Edit {}", overlay.name),
@@ -86,7 +106,34 @@ fn part_index(t: &Timeline, id: &str) -> AppResult<usize> {
         .ok_or_else(|| AppError::NotFound(format!("Part {id} not found")))
 }
 
+fn cut() -> Join {
+    Join {
+        kind: JoinKind::Cut,
+        duration_us: 0,
+    }
+}
+
+fn fresh_id(t: &Timeline, id: &str) -> AppResult<()> {
+    if id.is_empty() || t.parts.iter().any(|q| q.id == id) {
+        return Err(AppError::Invalid("Invalid new part id".into()));
+    }
+    Ok(())
+}
+
+/// Clamps [start, end) into the part's kept range; must leave at least MIN_PART_US.
+fn range_in_part(p: &Part, start: Us, end: Us) -> AppResult<(Us, Us)> {
+    let a = start.max(p.source_in_us);
+    let b = end.min(p.source_out_us);
+    if b - a < MIN_PART_US {
+        return Err(AppError::InvalidRange("Range is not inside this part any more".into()));
+    }
+    Ok((a, b))
+}
+
 fn validate_part(p: &Part) -> AppResult<()> {
+    if !(1.0..=MAX_PART_SPEED).contains(&p.speed) {
+        return Err(AppError::InvalidRange("Part speed out of range".into()));
+    }
     if p.source_in_us < 0 || p.source_out_us > p.asset_duration_us || p.source_out_us - p.source_in_us < MIN_PART_US {
         return Err(AppError::InvalidRange(format!(
             "Part range must stay inside the source and be at least {} ms long",
@@ -207,6 +254,94 @@ pub fn apply(t: &Timeline, op: &Op) -> AppResult<Timeline> {
                 },
             );
         }
+        Op::RemoveRange {
+            part_id,
+            start_us,
+            end_us,
+            new_part_id,
+        } => {
+            let i = part_index(&n, part_id)?;
+            let (a, b) = range_in_part(&n.parts[i], *start_us, *end_us)?;
+            let p = n.parts[i].clone();
+            let keep_left = a - p.source_in_us >= MIN_PART_US;
+            let keep_right = p.source_out_us - b >= MIN_PART_US;
+            match (keep_left, keep_right) {
+                (true, true) => {
+                    fresh_id(&n, new_part_id)?;
+                    n.parts[i].source_out_us = a;
+                    n.parts.insert(
+                        i + 1,
+                        Part {
+                            id: new_part_id.clone(),
+                            source_in_us: b,
+                            ..p
+                        },
+                    );
+                    n.joins.insert(i, cut());
+                }
+                (false, true) => n.parts[i].source_in_us = b,
+                (true, false) => n.parts[i].source_out_us = a,
+                (false, false) => return Err(AppError::InvalidRange("That would remove the whole part".into())),
+            }
+        }
+        Op::SpeedRange {
+            part_id,
+            start_us,
+            end_us,
+            speed,
+            mid_part_id,
+            right_part_id,
+        } => {
+            if !(1.0 < *speed && *speed <= MAX_PART_SPEED) {
+                return Err(AppError::InvalidRange(format!(
+                    "Speed must be above 1× and at most {MAX_PART_SPEED}×"
+                )));
+            }
+            let i = part_index(&n, part_id)?;
+            let (a, b) = range_in_part(&n.parts[i], *start_us, *end_us)?;
+            let p = n.parts[i].clone();
+            if (p.speed - 1.0).abs() > f64::EPSILON {
+                return Err(AppError::Invalid("This part is already sped up".into()));
+            }
+            let keep_left = a - p.source_in_us >= MIN_PART_US;
+            let keep_right = p.source_out_us - b >= MIN_PART_US;
+            let (a, b) = (
+                if keep_left { a } else { p.source_in_us },
+                if keep_right { b } else { p.source_out_us },
+            );
+            let mut pieces = Vec::new();
+            if keep_left {
+                pieces.push(Part {
+                    source_out_us: a,
+                    ..p.clone()
+                });
+            }
+            fresh_id(&n, mid_part_id)?;
+            let mid_id = if keep_left { mid_part_id.clone() } else { p.id.clone() };
+            pieces.push(Part {
+                id: mid_id,
+                source_in_us: a,
+                source_out_us: b,
+                speed: *speed,
+                ..p.clone()
+            });
+            if keep_right {
+                fresh_id(&n, right_part_id)?;
+                if right_part_id == mid_part_id {
+                    return Err(AppError::Invalid("Invalid new part id".into()));
+                }
+                pieces.push(Part {
+                    id: right_part_id.clone(),
+                    source_in_us: b,
+                    ..p.clone()
+                });
+            }
+            let extra = pieces.len() - 1;
+            n.parts.splice(i..=i, pieces);
+            for _ in 0..extra {
+                n.joins.insert(i, cut());
+            }
+        }
         Op::DeletePart { part_id } => {
             let i = part_index(&n, part_id)?;
             if n.parts.len() == 1 {
@@ -285,6 +420,7 @@ mod tests {
                 source_in_us: 0,
                 source_out_us: 10_000_000,
                 asset_duration_us: 10_000_000,
+                speed: 1.0,
             },
             Part {
                 id: "p2".into(),
@@ -292,6 +428,7 @@ mod tests {
                 source_in_us: 0,
                 source_out_us: 8_000_000,
                 asset_duration_us: 8_000_000,
+                speed: 1.0,
             },
         ];
         apply(
@@ -446,5 +583,79 @@ mod tests {
                 prop_assert_eq!(l.total_us, sum); // no speech evidence -> all cuts
             }
         }
+    }
+
+    #[test]
+    fn remove_range_splits_with_cut_and_keeps_rest() {
+        let t = base();
+        let id = t.parts[0].id.clone();
+        let n = apply(
+            &t,
+            &Op::RemoveRange {
+                part_id: id.clone(),
+                start_us: 3_000_000,
+                end_us: 6_000_000,
+                new_part_id: "r".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(n.parts.len(), t.parts.len() + 1);
+        assert_eq!(
+            (n.parts[0].source_in_us, n.parts[0].source_out_us),
+            (t.parts[0].source_in_us, 3_000_000)
+        );
+        assert_eq!(
+            (n.parts[1].source_in_us, n.parts[1].source_out_us),
+            (6_000_000, t.parts[0].source_out_us)
+        );
+        assert_eq!(n.joins[0].kind, JoinKind::Cut);
+        assert_eq!(n.joins.len(), n.parts.len() - 1);
+        // Range touching the part start just trims.
+        let e = apply(
+            &t,
+            &Op::RemoveRange {
+                part_id: id,
+                start_us: 0,
+                end_us: 2_000_000,
+                new_part_id: "x".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(e.parts.len(), t.parts.len());
+        assert_eq!(e.parts[0].source_in_us, 2_000_000);
+    }
+
+    #[test]
+    fn speed_range_makes_middle_part_faster() {
+        let t = base();
+        let id = t.parts[0].id.clone();
+        let n = apply(
+            &t,
+            &Op::SpeedRange {
+                part_id: id,
+                start_us: 3_000_000,
+                end_us: 7_000_000,
+                speed: 4.0,
+                mid_part_id: "m".into(),
+                right_part_id: "r".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(n.parts.len(), t.parts.len() + 2);
+        assert_eq!(n.parts[1].id, "m");
+        assert_eq!(n.parts[1].speed, 4.0);
+        assert_eq!(n.parts[1].output_us(), 1_000_000);
+        assert_eq!(n.joins.len(), n.parts.len() - 1);
+        assert!(n.joins[..2].iter().all(|j| j.kind == JoinKind::Cut));
+        // Bad speed refused.
+        let bad = Op::SpeedRange {
+            part_id: n.parts[0].id.clone(),
+            start_us: 0,
+            end_us: 0,
+            speed: 20.0,
+            mid_part_id: "z".into(),
+            right_part_id: "y".into(),
+        };
+        assert!(apply(&n, &bad).is_err());
     }
 }

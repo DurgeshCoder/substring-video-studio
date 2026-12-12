@@ -38,8 +38,9 @@ export function AudioTrack({ pps, vp }: { pps: number; vp: Viewport }) {
       if (!peaks) return;
       ctx.fillStyle = selected ? "rgba(110,231,183,0.95)" : "rgba(52,211,153,0.75)";
       for (let px = a; px < b; px++) {
-        const s0 = p.sourceInUs + ((px - x0) / pps) * 1e6;
-        const s1 = s0 + 1e6 / pps;
+        const sp = p.speed || 1;
+        const s0 = p.sourceInUs + ((px - x0) / pps) * 1e6 * sp;
+        const s1 = s0 + (1e6 / pps) * sp;
         let i0 = Math.floor(s0 / PEAK_US), i1 = Math.max(i0 + 1, Math.ceil(s1 / PEAK_US));
         i0 = Math.max(0, i0);
         i1 = Math.min(peaks.length, i1);

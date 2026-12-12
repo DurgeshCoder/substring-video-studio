@@ -21,6 +21,33 @@ impl Default for GeneralSettings {
     }
 }
 
+/// Mid-part silent gaps (no speech for a while, e.g. silent typing). Always
+/// suggestions in Safe Review; the creator approves each one (PRD FR-29).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GapSettings {
+    pub detect: bool,
+    /// Minimum silence (between sustained speech) to suggest, ms.
+    pub min_ms: u32,
+    /// Kept after the last word and before the next word, ms.
+    pub pad_ms: u32,
+    /// What approving does: "cut" (remove) or "speed" (play faster). "auto" is
+    /// reserved for Qualified Auto and refused until qualification exists.
+    pub action: String,
+    pub speed: f64,
+}
+impl Default for GapSettings {
+    fn default() -> Self {
+        Self {
+            detect: true,
+            min_ms: 3000,
+            pad_ms: 300,
+            action: "cut".into(),
+            speed: 4.0,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EditingSettings {
@@ -103,6 +130,8 @@ pub struct ToolSettings {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    #[serde(default)]
+    pub gaps: GapSettings,
     pub general: GeneralSettings,
     pub editing: EditingSettings,
     pub trim: TrimSettings,
@@ -119,14 +148,24 @@ impl Settings {
         if self.editing.fade_in_ms > 5000 || self.editing.fade_out_ms > 5000 {
             return e("Fades must be 0–5 s");
         }
-        if self.editing.join_ms > 2000 || !["crossfade", "dip", "cut"].contains(&self.editing.join_kind.as_str()) {
-            return e("Join transition must be crossfade/dip/cut, 0–2 s");
+        if self.editing.join_ms > 2000 || !["crossfade", "dip", "zoom", "blur", "cut"].contains(&self.editing.join_kind.as_str()) {
+            return e("Join transition must be crossfade/dip/zoom/blur/cut, 0–2 s");
         }
         if self.trim.lead_in_ms > 3000 || self.trim.tail_ms > 5000 || !(50..=2000).contains(&self.trim.min_speech_ms) {
             return e("Trim padding out of range");
         }
         if !(2.0..=20.0).contains(&self.trim.threshold_offset_db) {
             return e("Threshold offset must be 2–20 dB");
+        }
+        let g = &self.gaps;
+        if g.action == "auto" {
+            return e("Auto cut needs measured qualification (Qualified Auto, later build); use cut or speed-up via Review");
+        }
+        if !["cut", "speed"].contains(&g.action.as_str()) {
+            return e("Gap action must be cut or speed");
+        }
+        if !(1000..=30000).contains(&g.min_ms) || !(100..=1000).contains(&g.pad_ms) || !(1.5..=8.0).contains(&g.speed) {
+            return e("Gap settings out of range (min 1–30 s, padding 0.1–1 s, speed 1.5–8×)");
         }
         for m in &self.trim.webcam_masks {
             if m.w <= 0.0 || m.h <= 0.0 || m.x < 0.0 || m.y < 0.0 || m.x + m.w > 1.0001 || m.y + m.h > 1.0001 {

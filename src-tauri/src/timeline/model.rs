@@ -47,11 +47,35 @@ pub struct Part {
     pub source_in_us: Us,
     pub source_out_us: Us,
     pub asset_duration_us: Us,
+    /// Playback speed of this part (1 = normal). Speed-up is only applied to
+    /// approved silent gaps, which become their own part.
+    #[serde(default = "one")]
+    pub speed: f64,
 }
 
+fn one() -> f64 {
+    1.0
+}
+
+pub const MAX_PART_SPEED: f64 = 8.0;
+
 impl Part {
+    /// Source length kept.
     pub fn retained_us(&self) -> Us {
         self.source_out_us - self.source_in_us
+    }
+    /// Length in the output (source length / speed).
+    pub fn output_us(&self) -> Us {
+        out_len(self.retained_us(), self.speed)
+    }
+}
+
+/// Output length of `source_us` played at `speed` (integer µs, rounded).
+pub fn out_len(source_us: Us, speed: f64) -> Us {
+    if speed <= 1.0 {
+        source_us
+    } else {
+        (source_us as f64 / speed).round() as Us
     }
 }
 
@@ -59,7 +83,12 @@ impl Part {
 #[serde(rename_all = "camelCase")]
 pub enum JoinKind {
     Crossfade,
+    /// Fade through black.
     Dip,
+    /// Outgoing shot zooms in while dissolving (xfade zoomin).
+    Zoom,
+    /// Dissolve through a blur (xfade hblur).
+    Blur,
     Cut,
 }
 
@@ -84,6 +113,10 @@ pub enum AnimKind {
     Fade,
     SlideUp,
     SlideLeft,
+    /// Scale 85% → 100% (in) / 100% → 85% (out) with fade.
+    Zoom,
+    /// Blurred → sharp (in) / sharp → blurred (out) with fade.
+    Blur,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

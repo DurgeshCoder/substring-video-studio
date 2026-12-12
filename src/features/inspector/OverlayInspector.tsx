@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { DEFAULT_ANIM_US } from "@/lib/templates";
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, ImagePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NumberInput, Row, SectionTitle, Segmented, Select, Slider, Switch } from "@/components/ui/controls";
@@ -56,7 +57,7 @@ export function OverlayInspector({ overlay }: { overlay: Overlay }) {
   const img = o.style as { radius?: number; borderColor?: string; borderWidth?: number; fit?: "contain" | "cover" };
   const dur = o.endUs - o.startUs;
   const anim = (which: "animIn" | "animOut", kind: AnimKind, d?: number) =>
-    change({ ...o, [which]: { kind, durationUs: Math.min(Math.floor(dur / 2), d ?? (o[which].durationUs || 400_000)) } });
+    change({ ...o, [which]: { kind, durationUs: Math.min(Math.floor(dur / 2), d ?? (o[which].durationUs || DEFAULT_ANIM_US)) } });
 
   return (
     <div className="space-y-5 p-4">

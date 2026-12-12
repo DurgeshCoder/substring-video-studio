@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { uid } from "@/lib/utils";
 import { useEditor } from "@/stores/editor";
 import { removeOverlay } from "@/features/overlays/commit";
+import { outputToSource } from "@/features/player/mix";
 
 const MIN_PART_US = 500_000;
 
@@ -14,7 +15,7 @@ export async function splitAtOutput(outUs: number) {
   for (let i = l.parts.length - 1; i >= 0; i--) if (outUs >= l.parts[i].outStartUs && outUs < l.parts[i].outEndUs) { idx = i; break; }
   if (idx < 0) return;
   const p = l.parts[idx];
-  const at = Math.round(p.sourceInUs + (outUs - p.outStartUs));
+  const at = Math.round(outputToSource(p, outUs));
   if (at - p.sourceInUs < MIN_PART_US || p.sourceOutUs - at < MIN_PART_US) {
     toast.warning("Too close to the edge of the part to split here.");
     return;

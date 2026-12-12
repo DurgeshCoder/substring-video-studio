@@ -245,6 +245,7 @@ pub fn import_media(app: &AppHandle, state: &AppState, project_id: &str, paths: 
             source_in_us: 0,
             source_out_us: a.duration_us,
             asset_duration_us: a.duration_us,
+            speed: 1.0,
         })
         .collect();
     let added = timeline::apply(
@@ -382,7 +383,43 @@ pub fn redo(state: &AppState, project_id: &str) -> AppResult<Snapshot> {
 }
 
 /// Builds the SetTrim op that applies (or reverts) a trim suggestion.
+/// Op for an approved silent gap: cut it or speed it up (creator's setting).
+fn gap_op(t: &Timeline, s: &Suggestion, g: &crate::settings::GapSettings) -> AppResult<Op> {
+    let part = t
+        .parts
+        .iter()
+        .filter(|p| p.asset_id == s.asset_id && (p.speed - 1.0).abs() < f64::EPSILON)
+        .max_by_key(|p| s.end_us.min(p.source_out_us) - s.start_us.max(p.source_in_us))
+        .filter(|p| s.end_us.min(p.source_out_us) - s.start_us.max(p.source_in_us) >= timeline::MIN_PART_US)
+        .ok_or_else(|| AppError::NotFound("This gap is no longer on the timeline".into()))?;
+    let id = || uuid::Uuid::new_v4().to_string();
+    Ok(match g.action.as_str() {
+        "speed" => Op::SpeedRange {
+            part_id: part.id.clone(),
+            start_us: s.start_us,
+            end_us: s.end_us,
+            speed: g.speed,
+            mid_part_id: id(),
+            right_part_id: id(),
+        },
+        "cut" => Op::RemoveRange {
+            part_id: part.id.clone(),
+            start_us: s.start_us,
+            end_us: s.end_us,
+            new_part_id: id(),
+        },
+        _ => {
+            return Err(AppError::Invalid(
+                "Auto cut is not available until qualification; choose cut or speed-up".into(),
+            ));
+        }
+    })
+}
+
 fn trim_op(t: &Timeline, s: &Suggestion, revert: bool) -> AppResult<Option<Op>> {
+    if s.kind != "trim_start" && s.kind != "trim_end" {
+        return Ok(None);
+    }
     let parts: Vec<&Part> = t.parts.iter().filter(|p| p.asset_id == s.asset_id).collect();
     if parts.is_empty() {
         return Err(AppError::NotFound("This part is no longer on the timeline".into()));
@@ -442,7 +479,20 @@ pub fn resolve_suggestion(
             return Err(AppError::StaleRevision);
         }
         let wanted = if approve { "approved" } else { "rejected" };
-        if s.status != wanted {
+        if s.kind == "silent_gap" && s.status != wanted {
+            if s.status == "approved" {
+                return Err(AppError::Invalid(
+                    "This gap is already applied — use Undo (⌘Z) to bring it back".into(),
+                ));
+            }
+            if approve {
+                let gaps = db::get_settings(&c)?.gaps;
+                let op = gap_op(&h.timeline, &s, &gaps)?;
+                let next = timeline::apply(&h.timeline, &op)?;
+                db::commit(&c, project_id, h.seq, &next, &op, "user")?;
+            }
+            db::set_suggestion_status(&c, id, wanted)?;
+        } else if s.status != wanted {
             let revert = !approve && s.status == "approved";
             if (approve || revert)
                 && let Some(op) = trim_op(&h.timeline, &s, revert)?
@@ -472,7 +522,7 @@ pub fn approve_all_safe(state: &AppState, project_id: &str, expected_seq: i64) -
         }
         let pending: Vec<Suggestion> = db::list_suggestions(&c, project_id)?
             .into_iter()
-            .filter(|s| s.status == "pending" && !s.needs_review)
+            .filter(|s| s.status == "pending" && !s.needs_review && s.kind != "silent_gap")
             .collect();
         let mut t = h.timeline.clone();
         let mut ops = Vec::new();
@@ -594,7 +644,15 @@ fn analyze_asset(state: &AppState, project_id: &str, asset_id: &str, ctx: &JobCt
         let _ = ctx.app.asset_protocol_scope().allow_file(&proxy);
     }
     let cancel = || ctx.cancelled();
-    let (analysis, peaks) = edge::analyze(&tools, &src, &asset.info, &settings.trim, &settings.trim.webcam_masks, &cancel)?;
+    let (analysis, peaks) = edge::analyze(
+        &tools,
+        &src,
+        &asset.info,
+        &settings.trim,
+        &settings.gaps,
+        &settings.trim.webcam_masks,
+        &cancel,
+    )?;
     let wf_path = state.cache_dir.join("waveforms").join(format!("{asset_id}.bin"));
     std::fs::write(&wf_path, &peaks)?;
     let suggestions: Vec<Suggestion> = analysis

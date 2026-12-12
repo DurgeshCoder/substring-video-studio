@@ -5,7 +5,7 @@ use super::audio::{self, LevelStats, WINDOW_US};
 use super::screen::{self, NormRect, ScreenActivity};
 use crate::error::AppResult;
 use crate::media::probe::MediaInfo;
-use crate::settings::TrimSettings;
+use crate::settings::{GapSettings, TrimSettings};
 use crate::tools::Tools;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -36,7 +36,8 @@ pub struct EdgeAnalysis {
 
 /// Bump when detection changes; projects analyzed with an older version are re-analyzed on open.
 /// 1.1: speech threshold also bounded relative to the speech level (breath/hum not speech).
-pub const ANALYSIS_VERSION: &str = "edge-1.1";
+/// 1.2: mid-part silent gap suggestions.
+pub const ANALYSIS_VERSION: &str = "edge-1.2";
 
 /// Pure decision step from measured windows (unit-testable without ffmpeg).
 pub type Proposal = (Option<LevelStats>, Option<(i64, i64)>, Vec<TrimProposal>, Vec<String>);
@@ -103,11 +104,60 @@ pub fn propose(window_db: &[f32], duration_us: i64, s: &TrimSettings) -> Proposa
     (Some(lv), Some((speech_start, speech_end)), out, notes)
 }
 
+/// Most gap suggestions produced per part (each needs a screen scan).
+pub const MAX_GAPS_PER_PART: usize = 400;
+
+/// Mid-part gaps with no sustained speech for at least `min_ms` (+ padding on
+/// both sides), between the first and last speech. Key clicks and other short
+/// transients do not break a gap; any sustained voice does. Always review-only.
+pub fn propose_gaps(window_db: &[f32], threshold_db: f32, min_windows: usize, bounds: (i64, i64), g: &GapSettings) -> Vec<TrimProposal> {
+    if !g.detect || window_db.is_empty() {
+        return vec![];
+    }
+    let mask = audio::speech_mask(window_db, threshold_db, min_windows, 0.8);
+    let pad = g.pad_ms as i64 * 1000;
+    let min_len = g.min_ms as i64 * 1000 + 2 * pad;
+    let first = (bounds.0 / WINDOW_US) as usize;
+    let last = ((bounds.1 / WINDOW_US) as usize).min(mask.len());
+    let mut out = Vec::new();
+    let mut i = first;
+    while i < last && out.len() < MAX_GAPS_PER_PART {
+        if mask[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < last && !mask[i] {
+            i += 1;
+        }
+        if i >= last {
+            break; // trailing silence belongs to the end trim
+        }
+        let (a, b) = (start as i64 * WINDOW_US, i as i64 * WINDOW_US);
+        if b - a >= min_len {
+            out.push(TrimProposal {
+                kind: "silent_gap".into(),
+                start_us: a + pad,
+                end_us: b - pad,
+                needs_review: true,
+                reason: format!(
+                    "No speech for {:.1} s (keeps {:.2} s around the words)",
+                    (b - a) as f64 / 1e6,
+                    pad as f64 / 1e6
+                ),
+                screen: None,
+            });
+        }
+    }
+    out
+}
+
 pub fn analyze(
     tools: &Tools,
     path: &Path,
     info: &MediaInfo,
     s: &TrimSettings,
+    gaps: &GapSettings,
     masks: &[NormRect],
     cancel: &dyn Fn() -> bool,
 ) -> AppResult<(EdgeAnalysis, Vec<u8>)> {
@@ -126,12 +176,22 @@ pub fn analyze(
     };
     let scan = audio::scan(tools, path, track.audio_index, cancel)?;
     let (levels, bounds, mut proposals, notes) = propose(&scan.window_db, info.duration_us, s);
+    if let (Some(lv), Some(b)) = (&levels, bounds) {
+        let min_windows = ((s.min_speech_ms as i64 * 1000) / WINDOW_US).max(1) as usize;
+        proposals.extend(propose_gaps(&scan.window_db, lv.threshold_db, min_windows, b, gaps));
+    }
     for p in proposals.iter_mut() {
         if cancel() {
             return Err(crate::error::AppError::Cancelled);
         }
         let act = screen::scan_region(tools, path, p.start_us, p.end_us - p.start_us, masks)?;
-        if act.active {
+        if p.kind == "silent_gap" {
+            p.reason = if act.active {
+                format!("{} — screen is changing (likely silent typing or screen work)", p.reason)
+            } else {
+                format!("{} — screen static (pause)", p.reason)
+            };
+        } else if act.active {
             p.needs_review = true;
             p.reason.push_str(&format!(
                 ". Review: screen activity in trimmed region ({} changed tiles max)",
@@ -205,5 +265,28 @@ mod tests {
         let win = w(&[(60, -36.0), (300, -30.0), (60, -36.0)]);
         let (_, _, p, _) = propose(&win, 420 * WINDOW_US, &TrimSettings::default());
         assert!(p.iter().all(|t| t.needs_review));
+    }
+
+    #[test]
+    fn silent_gaps_ignore_key_clicks_and_keep_padding() {
+        // 2 s speech, 5 s silence with single-window key clicks, 2 s speech, 1.5 s silence, 2 s speech.
+        let mut db = vec![-25.0f32; 40];
+        for k in 0..100 {
+            db.push(if k % 7 == 3 { -30.0 } else { -70.0 });
+        }
+        db.extend(vec![-25.0; 40]);
+        db.extend(vec![-70.0; 30]);
+        db.extend(vec![-25.0; 40]);
+        let g = GapSettings::default();
+        let gaps = propose_gaps(&db, -47.0, 6, (0, db.len() as i64 * WINDOW_US), &g);
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        let p = &gaps[0];
+        assert_eq!(p.kind, "silent_gap");
+        assert!(p.needs_review);
+        assert_eq!(p.start_us, 2_000_000 + 300_000);
+        assert_eq!(p.end_us, 7_000_000 - 300_000);
+        // Detection off → nothing.
+        let off = GapSettings { detect: false, ..g };
+        assert!(propose_gaps(&db, -47.0, 6, (0, db.len() as i64 * WINDOW_US), &off).is_empty());
     }
 }

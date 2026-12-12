@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fileSrc } from "@/ipc/api";
 import type { Overlay } from "@/ipc/types";
-import { overlayFrame } from "@/lib/anim";
+import { BLUR_SIGMA_1080, overlayFrame } from "@/lib/anim";
 import { clamp, cn } from "@/lib/utils";
 import { useEditor } from "@/stores/editor";
 import { updateOverlay } from "@/features/overlays/commit";
@@ -81,7 +81,10 @@ export function OverlayLayer({ frameW, frameH, boxW, boxH }: { frameW: number; f
           <div key={o.id} className={cn("absolute", selected ? "cursor-move" : "cursor-pointer")}
             style={{ left: d.x * boxW + f.dx * scale, top: d.y * boxH + f.dy * scale, width: d.w * boxW, height: d.h * boxH, zIndex: 10 + o.track }}
             onPointerDown={(e) => start(e, o, "move")}>
-            {src && <img src={src} alt="" draggable={false} className="pointer-events-none size-full" style={{ opacity: f.visible ? f.alpha : 0.25, objectFit: "fill" }} />}
+            {src && f.blurAlpha > 0 && <img src={src} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full"
+              style={{ opacity: f.blurAlpha, objectFit: "fill", transform: f.scale !== 1 ? `scale(${f.scale})` : undefined, filter: `blur(${((BLUR_SIGMA_1080 * boxH) / 1080).toFixed(1)}px)` }} />}
+            {src && <img src={src} alt="" draggable={false} className="pointer-events-none relative size-full"
+              style={{ opacity: f.visible ? f.alpha : 0.25, objectFit: "fill", transform: f.scale !== 1 ? `scale(${f.scale})` : undefined }} />}
             {selected && (
               <div className="pointer-events-none absolute inset-0 outline outline-1 outline-overlay">
                 {(["nw", "ne", "sw", "se", "e", "w"] as Handle[]).map((h) => (

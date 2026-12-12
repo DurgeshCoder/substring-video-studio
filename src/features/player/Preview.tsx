@@ -105,6 +105,10 @@ function ProgramPreview() {
       const order = mix.layers.findIndex((l) => l.index === idx);
       const targetS = (layer ? layer.sourceUs : part.sourceInUs) / 1e6;
       v.style.opacity = layer ? String(layer.opacity) : "0";
+      v.style.transform = layer && layer.scale !== 1 ? `scale(${layer.scale})` : "";
+      v.style.filter = layer && layer.blur > 0 ? `blur(${(layer.blur * box.h).toFixed(1)}px)` : "";
+      const rate = layer?.rate ?? part.speed ?? 1;
+      if (v.playbackRate !== rate) v.playbackRate = rate;
       v.style.zIndex = String(order < 0 ? 0 : order + 1);
       v.volume = layer ? Math.min(1, layer.volume * volume) : 0;
       v.muted = !layer;
@@ -139,7 +143,7 @@ function ProgramPreview() {
       const v = slot >= 0 ? videos.current[slot] : null;
       if (v && !v.paused && !v.seeking && v.readyState >= 3) {
         const p = layout.parts[main.index];
-        const fromVideo = p.outStartUs + (v.currentTime * 1e6 - p.sourceInUs);
+        const fromVideo = p.outStartUs + (v.currentTime * 1e6 - p.sourceInUs) / (p.speed || 1);
         t = Math.abs(fromVideo - (t + dt)) < DRIFT_PLAYING_S * 1e6 ? fromVideo : t + dt;
       } else if (!v || v.readyState >= 3) {
         t += dt;

@@ -5,8 +5,8 @@ import { mixAt, upcoming } from "./mix";
 const layout: Layout = {
   totalUs: 19_000_000,
   parts: [
-    { partId: "a", assetId: "A", sourceInUs: 1_000_000, sourceOutUs: 11_000_000, outStartUs: 0, outEndUs: 10_000_000, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
-    { partId: "b", assetId: "B", sourceInUs: 0, sourceOutUs: 10_000_000, outStartUs: 9_000_000, outEndUs: 19_000_000, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
+    { partId: "a", assetId: "A", sourceInUs: 1_000_000, sourceOutUs: 11_000_000, outStartUs: 0, outEndUs: 10_000_000, speed: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
+    { partId: "b", assetId: "B", sourceInUs: 0, sourceOutUs: 10_000_000, outStartUs: 9_000_000, outEndUs: 19_000_000, speed: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
   ],
   joins: [{ kind: "crossfade", requestedUs: 1_000_000, effectiveUs: 1_000_000, clamped: false, outStartUs: 9_000_000, tightenedUs: 0, speechGapUs: null }],
   fadeIn: { videoUs: 1_000_000, audioUs: 500_000 },
@@ -14,6 +14,18 @@ const layout: Layout = {
 };
 
 describe("mixAt", () => {
+  it("maps through part speed", () => {
+    const fast: Layout = { ...layout, joins: [{ ...layout.joins[0], kind: "cut", effectiveUs: 0 }], parts: [{ ...layout.parts[0], speed: 4 }, layout.parts[1]] };
+    const m = mixAt(fast, 2_000_000);
+    expect(m.layers[0]).toMatchObject({ index: 0, sourceUs: 9_000_000, rate: 4 });
+  });
+  it("zooms and blurs joins", () => {
+    const z = mixAt({ ...layout, joins: [{ ...layout.joins[0], kind: "zoom" }] }, 9_500_000);
+    expect(z.layers[0].scale).toBeCloseTo(1.5);
+    const b = mixAt({ ...layout, joins: [{ ...layout.joins[0], kind: "blur" }] }, 9_500_000);
+    expect(b.layers[0].blur).toBeGreaterThan(0);
+    expect(b.layers[1].opacity).toBeCloseTo(0.5);
+  });
   it("maps output time to source time", () => {
     const m = mixAt(layout, 5_000_000);
     expect(m.layers).toHaveLength(1);

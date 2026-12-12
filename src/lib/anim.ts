@@ -10,6 +10,10 @@ export const easeOutCubic = (p: number) => 1 - Math.pow(1 - clip01(p), 3);
 export const easeInCubic = (p: number) => Math.pow(clip01(p), 3);
 
 export const SLIDE_FRACTION = 0.05;
+/** compile.rs ZOOM_FROM: zoom animations scale from/to this size. */
+export const ZOOM_FROM = 0.85;
+/** compile.rs BLUR_SIGMA_1080: gblur sigma at a 1080-px-high frame. */
+export const BLUR_SIGMA_1080 = 14;
 
 export interface OverlayFrame {
   visible: boolean;
@@ -17,14 +21,20 @@ export interface OverlayFrame {
   /** Offset in output pixels at the given frame size. */
   dx: number;
   dy: number;
+  /** Size multiplier around the box centre (zoom animation). */
+  scale: number;
+  /** Alpha of the blurred copy drawn under the sharp one (blur animation). */
+  blurAlpha: number;
 }
 
 export function overlayFrame(o: Overlay, tUs: number, frameW: number, frameH: number): OverlayFrame {
   const end = o.endUs;
-  if (tUs < o.startUs || tUs > end) return { visible: false, alpha: 0, dx: 0, dy: 0 };
+  if (tUs < o.startUs || tUs > end) return { visible: false, alpha: 0, dx: 0, dy: 0, scale: 1, blurAlpha: 0 };
   let alpha = o.opacity;
   let dx = 0;
   let dy = 0;
+  let scale = 1;
+  let blurAlpha = 0;
   const din = o.animIn.durationUs;
   const dout = o.animOut.durationUs;
   if (o.animIn.kind !== "none" && din > 0) {
@@ -33,6 +43,8 @@ export function overlayFrame(o: Overlay, tUs: number, frameW: number, frameH: nu
     const e = easeOutCubic((tUs - o.startUs) / din);
     if (o.animIn.kind === "slideUp") dy += (1 - e) * Math.round(frameH * SLIDE_FRACTION);
     if (o.animIn.kind === "slideLeft") dx += (1 - e) * Math.round(frameW * SLIDE_FRACTION);
+    if (o.animIn.kind === "zoom") scale *= ZOOM_FROM + (1 - ZOOM_FROM) * e;
+    if (o.animIn.kind === "blur" && tUs <= o.startUs + din) blurAlpha += o.opacity * (1 - clip01((tUs - o.startUs) / din));
   }
   if (o.animOut.kind !== "none" && dout > 0) {
     const outStart = end - dout;
@@ -40,6 +52,8 @@ export function overlayFrame(o: Overlay, tUs: number, frameW: number, frameH: nu
     const e = easeInCubic((tUs - outStart) / dout);
     if (o.animOut.kind === "slideUp") dy -= e * Math.round(frameH * SLIDE_FRACTION);
     if (o.animOut.kind === "slideLeft") dx -= e * Math.round(frameW * SLIDE_FRACTION);
+    if (o.animOut.kind === "zoom") scale *= 1 - (1 - ZOOM_FROM) * e;
+    if (o.animOut.kind === "blur" && tUs >= outStart) blurAlpha += o.opacity * clip01((tUs - outStart) / dout);
   }
-  return { visible: true, alpha, dx, dy };
+  return { visible: true, alpha, dx, dy, scale, blurAlpha: clip01(blurAlpha) };
 }

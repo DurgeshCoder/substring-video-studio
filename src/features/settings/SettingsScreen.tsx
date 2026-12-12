@@ -1,21 +1,22 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, CheckCircle2, Cpu, Film, FolderOpen, HardDrive, Lock, RefreshCw, Scissors, Share, SlidersHorizontal, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Cpu, Film, FolderOpen, HardDrive, Lock, RefreshCw, Scissors, Share, Timer, SlidersHorizontal, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NumberInput, Row, Segmented, Select, Switch } from "@/components/ui/controls";
 import { Tip } from "@/components/ui/tooltip";
 import { api } from "@/ipc/api";
-import type { ExportPreset, Settings } from "@/ipc/types";
+import type { ExportPreset, GapAction, Settings } from "@/ipc/types";
 import { FONT_STACKS } from "@/lib/raster";
 import { bytes, cn, errorMessage } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { JOIN_OPTIONS } from "@/features/transitions/TransitionsPanel";
 
-type Section = "editing" | "trim" | "export" | "tools" | "storage" | "later";
+type Section = "editing" | "trim" | "pauses" | "export" | "tools" | "storage" | "later";
 const SECTIONS: { id: Section; label: string; icon: ReactNode }[] = [
   { id: "editing", label: "Editing defaults", icon: <Film /> },
   { id: "trim", label: "Edge trim detection", icon: <Scissors /> },
+  { id: "pauses", label: "Silent pauses", icon: <Timer /> },
   { id: "export", label: "Export", icon: <Share /> },
   { id: "tools", label: "FFmpeg", icon: <Cpu /> },
   { id: "storage", label: "Storage", icon: <HardDrive /> },
@@ -122,6 +123,31 @@ export function SettingsScreen() {
                 </div>
               </Card>
             )}
+            {section === "pauses" && (
+              <Card title="Silent pauses inside a part" hint="Finds stretches with no speech between words, for example typing without talking. They appear in Review → Silent pauses and nothing changes until you approve each one (or approve all). Re-analyze a part to apply detection changes.">
+                <Row label="Find silent pauses"><Switch checked={s.gaps.detect} onChange={(v) => patch("gaps", { detect: v })} /></Row>
+                <Field label="When I approve a pause" hint="A and B are applied only after your approval. Undo (⌘Z) reverts any of them.">
+                  <Segmented<GapAction> value={s.gaps.action} onChange={(v) => patch("gaps", { action: v })} options={[
+                    { value: "speed", label: "A · Speed up" },
+                    { value: "cut", label: "B · Cut (review)" },
+                    { value: "auto", label: "C · Auto cut 🔒", disabled: true, hint: "Locked: cutting without your review needs measured qualification on your own lectures (Qualified Auto, later build)." },
+                  ]} />
+                </Field>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field label="Shortest pause to find" hint="Silence between words longer than this">
+                    <Segmented value={String(s.gaps.minMs)} onChange={(v) => patch("gaps", { minMs: Number(v) })}
+                      options={[1000, 2000, 3000, 5000].map((ms) => ({ value: String(ms), label: `${ms / 1000}s` }))} />
+                  </Field>
+                  <Field label="Keep around words" hint="Breathing room kept after the last word and before the next">
+                    <NumberInput value={s.gaps.padMs} min={100} max={1000} step={50} suffix="ms" onChange={(v) => patch("gaps", { padMs: v })} />
+                  </Field>
+                  <Field label="Speed-up factor" hint="Used by option A">
+                    <Segmented value={String(s.gaps.speed)} onChange={(v) => patch("gaps", { speed: Number(v) })}
+                      options={[2, 4, 6, 8].map((x) => ({ value: String(x), label: `${x}×` }))} />
+                  </Field>
+                </div>
+              </Card>
+            )}
             {section === "export" && (
               <Card title="Export">
                 <Field label="Default folder">
@@ -178,7 +204,7 @@ export function SettingsScreen() {
             )}
             {section === "later" && (
               <Card title="Coming in later builds" hint="Shown so you know what is planned. None of these run in Build 1.">
-                {["Qualified Auto mode (hands-off trims after measured qualification)", "Mid-lecture dead-air removal (P2, off by default)", "Retake detection", "Transcript, captions and Hindi/English subtitles", "Loudness normalization (−14 LUFS)", "Intro / outro templates", "Light theme"].map((n) => (
+                {["Qualified Auto mode (hands-off trims after measured qualification)", "Auto cut of silent pauses without review (needs qualification)", "Retake detection", "Transcript, captions and Hindi/English subtitles", "Loudness normalization (−14 LUFS)", "Intro / outro templates", "Light theme"].map((n) => (
                   <Tip key={n} content="Available in a later build">
                     <div className="flex cursor-not-allowed items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-faint opacity-70">
                       <span>{n}</span><Switch checked={false} onChange={() => {}} disabled />

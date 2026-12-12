@@ -80,7 +80,7 @@ export function Select<T extends string>({ value, options, onChange, className, 
 
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: Option<T>[]; onChange: (v: T) => void }) {
   return (
-    <div className="inline-flex rounded-md border border-border bg-bg p-0.5">
+    <div className="inline-flex flex-wrap rounded-md border border-border bg-bg p-0.5">
       {options.map((o) => (
         <button key={o.value} type="button" disabled={o.disabled} title={o.hint} onClick={() => onChange(o.value)}
           className={cn("rounded px-2.5 py-1 text-xs transition-colors disabled:opacity-40", value === o.value ? "bg-raised text-fg shadow-sm" : "text-muted hover:text-fg")}>

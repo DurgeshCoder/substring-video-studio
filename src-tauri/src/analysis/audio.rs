@@ -167,6 +167,32 @@ pub fn level_stats(window_db: &[f32], offset_db: f32) -> LevelStats {
     }
 }
 
+/// Per-window "sustained speech" mask: a window counts only if it is above
+/// threshold inside a run of `min_windows` windows of which at least `frac`
+/// are active. Short transients (key clicks, mouse, desk taps) do not count.
+pub fn speech_mask(window_db: &[f32], threshold_db: f32, min_windows: usize, frac: f64) -> Vec<bool> {
+    let n = window_db.len();
+    let m = min_windows.max(1);
+    let active: Vec<bool> = window_db.iter().map(|&d| d > threshold_db).collect();
+    let mut mask = vec![false; n];
+    if n < m {
+        return mask;
+    }
+    let need = ((m as f64) * frac).ceil() as usize;
+    let mut count = active[..m].iter().filter(|&&x| x).count();
+    for i in 0..=n - m {
+        if i > 0 {
+            count = count + active[i + m - 1] as usize - active[i - 1] as usize;
+        }
+        if count >= need {
+            for k in i..i + m {
+                mask[k] |= active[k];
+            }
+        }
+    }
+    mask
+}
+
 /// First/last index of sustained activity: a run of `min_windows` windows in
 /// which at least `frac` are above threshold, starting/ending on an active window.
 /// Returns half-open window range [first, last_end).

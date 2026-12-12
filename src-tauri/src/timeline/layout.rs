@@ -15,6 +15,8 @@ pub struct PartLayout {
     pub source_out_us: Us,
     pub out_start_us: Us,
     pub out_end_us: Us,
+    /// Playback speed (output time × speed = source time).
+    pub speed: f64,
     /// Join smoothing: fade the non-speech lead-in up over this long from the part start (0 = none).
     pub audio_lead_fade_us: Us,
     /// Join smoothing: fade the non-speech tail down over this long before the part end (0 = none).
@@ -63,14 +65,23 @@ struct Eff {
     i: Us,
     o: Us,
     speech: Option<(Us, Us)>,
+    speed: f64,
 }
 
 impl Eff {
+    /// Output length.
     fn retained(&self) -> Us {
-        self.o - self.i
+        out_len(self.o - self.i, self.speed)
     }
-    /// Non-speech kept after the last word (0 if unknown or speech reaches the end).
+    fn sped(&self) -> bool {
+        self.speed > 1.0
+    }
+    /// Non-speech kept after the last word (0 if unknown, speech reaches the end,
+    /// or the part is sped up — sped parts only join by cuts).
     fn tail(&self) -> Us {
+        if self.sped() {
+            return 0;
+        }
         match self.speech {
             Some((_, e)) if e <= self.o => (self.o - e.max(self.i)).max(0),
             _ => 0,
@@ -78,6 +89,9 @@ impl Eff {
     }
     /// Non-speech kept before the first word.
     fn lead(&self) -> Us {
+        if self.sped() {
+            return 0;
+        }
         match self.speech {
             Some((s, _)) if s >= self.i => (s.min(self.o) - self.i).max(0),
             _ => 0,
@@ -135,6 +149,7 @@ pub fn compute(t: &Timeline, speech: &HashMap<String, SpeechBounds>) -> Layout {
             i: p.source_in_us,
             o: p.source_out_us,
             speech: speech.get(&p.asset_id).map(|s| (s.start_us, s.end_us)),
+            speed: p.speed.max(1.0),
         })
         .collect();
     let joins_in: Vec<Join> = (1..t.parts.len())
@@ -190,6 +205,7 @@ pub fn compute(t: &Timeline, speech: &HashMap<String, SpeechBounds>) -> Layout {
             source_out_us: ef.o,
             out_start_us: start,
             out_end_us: cursor,
+            speed: ef.speed,
             audio_lead_fade_us: if i > 0 { fade(ef.lead(), AUDIO_GUARD_LEAD_US) } else { 0 },
             audio_tail_fade_us: if i + 1 < n { fade(ef.tail(), AUDIO_GUARD_TAIL_US) } else { 0 },
         });
@@ -224,7 +240,7 @@ pub fn compute(t: &Timeline, speech: &HashMap<String, SpeechBounds>) -> Layout {
 pub fn output_to_source(l: &Layout, out_us: Us) -> Option<(usize, Us)> {
     let idx = l.parts.iter().rposition(|p| out_us >= p.out_start_us && out_us < p.out_end_us)?;
     let p = &l.parts[idx];
-    Some((idx, p.source_in_us + (out_us - p.out_start_us)))
+    Some((idx, p.source_in_us + ((out_us - p.out_start_us) as f64 * p.speed).round() as Us))
 }
 
 #[cfg(test)]
@@ -238,6 +254,7 @@ mod tests {
             source_in_us: i,
             source_out_us: o,
             asset_duration_us: d,
+            speed: 1.0,
         }
     }
     fn tl(parts: Vec<Part>, kind: JoinKind, dur: Us) -> Timeline {

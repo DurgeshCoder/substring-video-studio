@@ -1,4 +1,5 @@
 import { AlertCircle, Lock } from "lucide-react";
+import { DEFAULT_ANIM_US } from "@/lib/templates";
 import { Button } from "@/components/ui/button";
 import { Field, Segmented, SectionTitle, Switch, type Option } from "@/components/ui/controls";
 import { Tip } from "@/components/ui/tooltip";
@@ -10,15 +11,20 @@ import { useApp } from "@/stores/app";
 import { updateOverlay } from "@/features/overlays/commit";
 
 export const JOIN_OPTIONS: Option<JoinKind>[] = [
-  { value: "crossfade", label: "Crossfade" },
-  { value: "dip", label: "Dip to black" },
+  { value: "crossfade", label: "Fade" },
+  { value: "dip", label: "Black" },
+  { value: "zoom", label: "Zoom" },
+  { value: "blur", label: "Blur" },
   { value: "cut", label: "Cut" },
 ];
+export const JOIN_LABEL: Record<JoinKind, string> = { crossfade: "Crossfade", dip: "Black fade", zoom: "Zoom in", blur: "Blur", cut: "Cut" };
 export const ANIM_OPTIONS: Option<AnimKind>[] = [
   { value: "none", label: "None" },
   { value: "fade", label: "Fade" },
   { value: "slideUp", label: "Slide ↑" },
   { value: "slideLeft", label: "Slide ←" },
+  { value: "zoom", label: "Zoom" },
+  { value: "blur", label: "Blur" },
 ];
 
 export function TransitionsPanel() {
@@ -92,8 +98,8 @@ export function TransitionsPanel() {
         <SectionTitle>Overlay animation</SectionTitle>
         {!selectedOverlay ? <p className="text-xs text-faint">Select an overlay on the timeline to set its in/out animation.</p> : (
           <div className="space-y-3">
-            <Field label="In"><Segmented value={selectedOverlay.animIn.kind} options={ANIM_OPTIONS} onChange={(k) => void updateOverlay({ ...selectedOverlay, animIn: { kind: k, durationUs: selectedOverlay.animIn.durationUs || 400_000 } })} /></Field>
-            <Field label="Out"><Segmented value={selectedOverlay.animOut.kind} options={ANIM_OPTIONS} onChange={(k) => void updateOverlay({ ...selectedOverlay, animOut: { kind: k, durationUs: selectedOverlay.animOut.durationUs || 400_000 } })} /></Field>
+            <Field label="In"><Segmented value={selectedOverlay.animIn.kind} options={ANIM_OPTIONS} onChange={(k) => void updateOverlay({ ...selectedOverlay, animIn: { kind: k, durationUs: selectedOverlay.animIn.durationUs || DEFAULT_ANIM_US } })} /></Field>
+            <Field label="Out"><Segmented value={selectedOverlay.animOut.kind} options={ANIM_OPTIONS} onChange={(k) => void updateOverlay({ ...selectedOverlay, animOut: { kind: k, durationUs: selectedOverlay.animOut.durationUs || DEFAULT_ANIM_US } })} /></Field>
             <Button size="sm" variant="ghost" onClick={() => {
               const ops = t.overlays.filter((o) => o.id !== selectedOverlay.id).map((o) => ({ type: "updateOverlay" as const, overlay: { ...o, animIn: { ...selectedOverlay.animIn }, animOut: { ...selectedOverlay.animOut } } }));
               if (ops.length) void edit({ type: "batch", ops, label: "Apply animation to all overlays" });
