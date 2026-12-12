@@ -1,54 +1,56 @@
 import { useEffect } from "react";
+import { shortcutFor } from "@/lib/shortcuts";
+import { runCommand, step, stepFrames } from "@/features/editor/commands";
 import { useApp } from "@/stores/app";
-import { useEditor } from "@/stores/editor";
-import { deleteSelection, splitAtPlayhead } from "@/features/timeline/actions";
-import { jumpBoundary } from "@/features/player/Transport";
 
 function typing(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
   return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 }
 
-/** Editor keyboard shortcuts (UI_DESIGN §8). */
+/**
+ * Global keyboard shortcuts (Camtasia for Mac defaults, see lib/shortcuts.ts).
+ * K held + J/L steps one frame (⇧ for half a second), as in Camtasia.
+ */
 export function useShortcuts() {
   useEffect(() => {
+    let kHeld = false;
     const onKey = (e: KeyboardEvent) => {
-      if (typing(e) || document.querySelector("[role=dialog]")) return;
-      const s = useEditor.getState();
-      const mod = e.metaKey || e.ctrlKey;
-      const fps = (() => {
-        const first = s.snapshot?.timeline.parts[0];
-        const a = first ? s.assets.find((x) => x.id === first.assetId) : undefined;
-        return a && a.info.fpsDen ? a.info.fpsNum / a.info.fpsDen : 30;
-      })();
-      const k = e.key;
-      let handled = true;
-      if (mod && k.toLowerCase() === "z") void (e.shiftKey ? s.redo() : s.undo());
-      else if (mod && k.toLowerCase() === "e") useApp.getState().setExportOpen(true);
-      else if (mod && k.toLowerCase() === "b") void splitAtPlayhead();
-      else if (mod) handled = false;
-      else if (k === " ") s.setPlaying(!s.playing);
-      else if (k === "ArrowLeft") s.setPlayhead(s.playheadUs - (e.shiftKey ? 1e6 : 1e6 / fps));
-      else if (k === "ArrowRight") s.setPlayhead(s.playheadUs + (e.shiftKey ? 1e6 : 1e6 / fps));
-      else if (k === "ArrowUp") jumpBoundary(-1);
-      else if (k === "ArrowDown") jumpBoundary(1);
-      else if (k === "Home") s.setPlayhead(0);
-      else if (k === "End") s.setPlayhead(s.snapshot?.layout.totalUs ?? 0);
-      else if (k === "s" || k === "S") void splitAtPlayhead();
-      else if (k === "Delete" || k === "Backspace") void deleteSelection();
-      else if (k === "v" || k === "V") s.setTool("select");
-      else if (k === "b" || k === "B") s.setTool("blade");
-      else if (k === "n" || k === "N") s.setSnapping(!s.snapping);
-      else if (k === "i" || k === "I") s.setInOut(s.playheadUs, s.outUs !== null && s.outUs > s.playheadUs ? s.outUs : null);
-      else if (k === "o" || k === "O") s.setInOut(s.inUs !== null && s.inUs < s.playheadUs ? s.inUs : null, s.playheadUs);
-      else if (k === "x" || k === "X") s.setInOut(null, null);
-      else if (k === "=" || k === "+") s.setZoom(s.pxPerSec * 1.5);
-      else if (k === "-" || k === "_") s.setZoom(s.pxPerSec / 1.5);
-      else if (k === "Escape") { s.setSelection(null); s.setSourceMode(null); }
-      else handled = false;
-      if (handled) e.preventDefault();
+      if (typing(e) || e.isComposing) return;
+      const dialogOpen = !!document.querySelector("[role=dialog]");
+      const route = useApp.getState().route;
+      // K + J / K + L chords.
+      if (route === "editor" && !e.metaKey && !e.ctrlKey && !e.altKey && kHeld && (e.code === "KeyJ" || e.code === "KeyL") && !dialogOpen) {
+        e.preventDefault();
+        const dir = e.code === "KeyJ" ? -1 : 1;
+        if (e.shiftKey) step(dir * 500_000);
+        else stepFrames(dir);
+        return;
+      }
+      if (e.code === "KeyK" && !e.metaKey && !e.ctrlKey && !e.altKey) kHeld = true;
+      const id = shortcutFor(e);
+      if (!id) return;
+      // In dialogs only the sheet toggle and Escape-like keys pass through.
+      if (dialogOpen && id !== "shortcuts") return;
+      if (runCommand(id)) e.preventDefault();
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.code === "KeyK") kHeld = false;
+    };
+    const onBlur = () => { kHeld = false; };
+    // Stop the webview's own ⌘= / ⌘- page zoom from scaling the editor UI.
+    const onZoomKeys = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.code === "Equal" || e.code === "Minus" || e.code === "Digit0")) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onZoomKeys);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onZoomKeys);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 }

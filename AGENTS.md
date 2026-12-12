@@ -1,5 +1,5 @@
 # AGENTS.md — Mandatory instructions for coding agents
-Applies to the entire LCWD Studio repository. Read before modifying code.
+Applies to the entire Substring Video Studio repository. Read before modifying code.
 
 ## Mission and authority
 Build a real local-first desktop video editor for programming educators. Primary use case: approximately one-hour Hindi/English/Hinglish prerecorded lectures, joined and safely edited with minimal human work. Preserve explanations and silent coding. PRD.md section 18 overrides older review-only production wording; review-only is mandatory until qualification. Read PRD.md, ARCHITECTURE.md, UI_DESIGN.md, DATABASE_DESIGN.md, PROJECT_PLAN.md and README.md before work. If a conflict remains, choose conservative content preservation, document it and seek owner decision before irreversible changes.

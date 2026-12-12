@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/controls";
 import { Tip } from "@/components/ui/tooltip";
 import { registerDrop } from "@/lib/dnd";
-import { cn } from "@/lib/utils";
-import { useEditor } from "@/stores/editor";
+import { cn, timecode } from "@/lib/utils";
+import { useEditor, useFps } from "@/stores/editor";
 import { createFromPayload } from "@/features/overlays/create";
 import { AUDIO_ROW_H, LABEL_W, OVERLAY_ROW_H, RULER_H, VIDEO_ROW_H, fmtRuler, tickStep } from "./geometry";
 import { VideoTrack } from "./VideoTrack";
@@ -45,6 +45,8 @@ function Ruler({ pps, vp, totalUs }: { pps: number; vp: Viewport; totalUs: numbe
       {inUs !== null && outUs !== null && outUs > inUs && (
         <div className="absolute inset-y-0 bg-accent/15" style={{ left: (inUs / 1e6) * pps, width: ((outUs - inUs) / 1e6) * pps }} />
       )}
+      {inUs !== null && <div className="absolute bottom-0 top-0 z-[1] w-[3px] rounded-l-sm bg-keep" style={{ left: (inUs / 1e6) * pps - 3 }} title="In point (I)" />}
+      {outUs !== null && <div className="absolute bottom-0 top-0 z-[1] w-[3px] rounded-r-sm bg-remove" style={{ left: (outUs / 1e6) * pps }} title="Out point (O)" />}
       {ticks.map((s) => (
         <div key={s} className="absolute bottom-0 top-0" style={{ left: s * pps }}>
           <div className="absolute bottom-0 h-2 w-px bg-border-strong" />
@@ -59,7 +61,20 @@ function Ruler({ pps, vp, totalUs }: { pps: number; vp: Viewport; totalUs: numbe
 function Playhead({ pps, height, scrollRef }: { pps: number; height: number; scrollRef: React.RefObject<HTMLDivElement | null> }) {
   const t = useEditor((s) => s.playheadUs);
   const playing = useEditor((s) => s.playing);
+  const fps = useFps();
   const x = LABEL_W + (t / 1e6) * pps;
+  // Drag the playhead head to scrub (Camtasia-style).
+  const drag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const st = useEditor.getState();
+    st.setPlaying(false);
+    const x0 = e.clientX, t0 = st.playheadUs;
+    const move = (ev: PointerEvent) => st.setPlayhead(t0 + ((ev.clientX - x0) / st.pxPerSec) * 1e6);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   // Follow the playhead during playback (page-style).
   useEffect(() => {
     const el = scrollRef.current;
@@ -68,8 +83,11 @@ function Playhead({ pps, height, scrollRef }: { pps: number; height: number; scr
   }, [x, playing, scrollRef]);
   return (
     <div className="pointer-events-none absolute top-0 z-40" style={{ left: x, height }}>
-      <div className="absolute -left-[5px] top-0 h-3 w-[11px] rounded-b-sm bg-accent" style={{ clipPath: "polygon(0 0,100% 0,100% 60%,50% 100%,0 60%)" }} />
-      <div className="absolute left-0 top-0 h-full w-px bg-accent" />
+      <div onPointerDown={drag} title="Drag to scrub"
+        className="pointer-events-auto absolute top-[3px] -translate-x-1/2 cursor-ew-resize whitespace-nowrap rounded bg-accent px-1.5 py-px font-mono text-[10px] font-medium leading-4 text-white shadow-md tabular-nums">
+        {timecode(t, fps)}
+      </div>
+      <div className="absolute left-0 top-[22px] h-[calc(100%-22px)] w-px bg-accent shadow-[0_0_6px_rgba(91,140,255,.6)]" />
     </div>
   );
 }
@@ -89,7 +107,23 @@ export function Timeline() {
 
   const measure = useCallback(() => {
     const el = scrollRef.current;
-    if (el) setVp({ left: el.scrollLeft, width: el.clientWidth });
+    if (el) {
+      setVp({ left: el.scrollLeft, width: el.clientWidth });
+      useEditor.getState().setTimelineViewW(el.clientWidth - LABEL_W);
+    }
+  }, []);
+
+  // Scroll requests from zoom-to-fit / zoom-to-selection (after the new zoom is applied).
+  useEffect(() => {
+    const onScrollTo = (e: Event) => {
+      const us = (e as CustomEvent<number>).detail;
+      requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (el) el.scrollLeft = Math.max(0, (us / 1e6) * useEditor.getState().pxPerSec - 40);
+      });
+    };
+    window.addEventListener("lcwd:scroll-to", onScrollTo);
+    return () => window.removeEventListener("lcwd:scroll-to", onScrollTo);
   }, []);
   useLayoutEffect(() => {
     measure();
@@ -101,10 +135,7 @@ export function Timeline() {
   }, [measure]);
 
   const fit = () => {
-    const el = scrollRef.current;
-    if (!el || totalUs <= 0) return;
-    setZoom((el.clientWidth - LABEL_W - 40) / (totalUs / 1e6));
-    el.scrollLeft = 0;
+    if (totalUs > 0) useEditor.getState().zoomToRange(0, totalUs);
   };
 
   // Zoom around the cursor with ⌘/Ctrl + wheel (and trackpad pinch).
@@ -140,22 +171,24 @@ export function Timeline() {
   return (
     <div className="flex h-full flex-col bg-panel">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
-        <Tip content="Select tool" shortcut="V"><Button variant="ghost" size="icon-sm" className={cn(tool === "select" && "bg-raised text-fg")} onClick={() => setTool("select")}><MousePointer2 /></Button></Tip>
-        <Tip content="Blade tool — click a part to split it" shortcut="B"><Button variant="ghost" size="icon-sm" className={cn(tool === "blade" && "bg-raised text-fg")} onClick={() => setTool("blade")}><Scissors /></Button></Tip>
+        <Tip content="Select tool" k="selectTool"><Button variant="ghost" size="icon-sm" className={cn(tool === "select" && "bg-raised text-fg")} onClick={() => setTool("select")}><MousePointer2 /></Button></Tip>
+        <Tip content="Blade tool — click a part to split it" k="bladeTool"><Button variant="ghost" size="icon-sm" className={cn(tool === "blade" && "bg-raised text-fg")} onClick={() => setTool("blade")}><Scissors /></Button></Tip>
         <div className="mx-1 h-4 w-px bg-border" />
-        <Tip content="Split at playhead" shortcut="S"><Button variant="ghost" size="sm" disabled={!snap?.timeline.parts.length} onClick={() => void splitAtPlayhead()}><Scissors /> Split</Button></Tip>
-        <Tip content="Delete selected (undoable)" shortcut="⌫"><Button variant="ghost" size="icon-sm" disabled={!canDelete} onClick={() => void deleteSelection()}><Trash2 /></Button></Tip>
-        <Tip content="Snapping" shortcut="N"><Button variant="ghost" size="icon-sm" className={cn(snapping && "text-accent")} onClick={() => setSnapping(!snapping)}><Magnet /></Button></Tip>
+        <Tip content="Split at playhead" k="split"><Button variant="ghost" size="sm" disabled={!snap?.timeline.parts.length} onClick={() => void splitAtPlayhead()}><Scissors /> Split</Button></Tip>
+        <Tip content="Delete selected (undoable)" k="delete"><Button variant="ghost" size="icon-sm" disabled={!canDelete} onClick={() => void deleteSelection()}><Trash2 /></Button></Tip>
+        <Tip content="Snapping" k="snapping"><Button variant="ghost" size="icon-sm" className={cn(snapping && "text-accent")} onClick={() => setSnapping(!snapping)}><Magnet /></Button></Tip>
         <div className="flex-1" />
-        <div className="mr-3 hidden items-center gap-3 text-[10px] text-faint lg:flex">
+        <TimeReadout />
+        <div className="flex-1" />
+        <div className="mr-3 hidden items-center gap-3 text-[10px] text-faint xl:flex">
           <span className="flex items-center gap-1"><span className="hatch-remove size-2.5 rounded-sm" />Safe trim</span>
           <span className="flex items-center gap-1"><span className="hatch-review size-2.5 rounded-sm" />Needs review</span>
           <span className="flex items-center gap-1"><span className="size-2 rotate-45 bg-transition" />Join</span>
         </div>
-        <Tip content="Zoom out" shortcut="−"><Button variant="ghost" size="icon-sm" onClick={() => setZoom(pps / 1.5)}><ZoomOut /></Button></Tip>
+        <Tip content="Zoom out" k="zoomOut"><Button variant="ghost" size="icon-sm" onClick={() => setZoom(pps / 1.5)}><ZoomOut /></Button></Tip>
         <Slider className="w-28" value={toSlider(pps)} min={0} max={100} step={0.5} onChange={(v) => setZoom(fromSlider(v))} />
-        <Tip content="Zoom in" shortcut="+"><Button variant="ghost" size="icon-sm" onClick={() => setZoom(pps * 1.5)}><ZoomIn /></Button></Tip>
-        <Tip content="Fit timeline" shortcut="\"><Button variant="ghost" size="icon-sm" onClick={fit}><Maximize2 /></Button></Tip>
+        <Tip content="Zoom in" k="zoomIn"><Button variant="ghost" size="icon-sm" onClick={() => setZoom(pps * 1.5)}><ZoomIn /></Button></Tip>
+        <Tip content="Zoom to fit" k="zoomFit"><Button variant="ghost" size="icon-sm" onClick={fit}><Maximize2 /></Button></Tip>
       </div>
 
       <div ref={scrollRef} onScroll={measure} className={cn("relative min-h-0 flex-1 overflow-auto", tool === "blade" && "cursor-crosshair")}>
@@ -170,6 +203,23 @@ export function Timeline() {
           <Playhead pps={pps} height={contentH} scrollRef={scrollRef} />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Playhead time / total, plus the in–out selection length when set (Camtasia-style readout). */
+function TimeReadout() {
+  const t = useEditor((s) => s.playheadUs);
+  const total = useEditor((s) => s.snapshot?.layout.totalUs ?? 0);
+  const inUs = useEditor((s) => s.inUs);
+  const outUs = useEditor((s) => s.outUs);
+  const fps = useFps();
+  const sel = inUs !== null && outUs !== null && outUs > inUs ? outUs - inUs : null;
+  return (
+    <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+      <span className="rounded bg-bg px-1.5 py-0.5 text-fg">{timecode(t, fps)}</span>
+      <span className="text-faint">/ {timecode(total, fps)}</span>
+      {sel !== null && <Tip content="Selection length (I → O)"><span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">sel {timecode(sel, fps)}</span></Tip>}
     </div>
   );
 }

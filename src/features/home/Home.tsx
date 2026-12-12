@@ -20,6 +20,11 @@ export function Home() {
   const go = useApp((s) => s.go);
   const openProject = useApp((s) => s.openProject);
 
+  const newRequested = useApp((s) => s.newProjectRequested);
+  useEffect(() => {
+    if (newRequested) { setCreating(true); useApp.getState().clearNewProject(); }
+  }, [newRequested]);
+
   const load = useCallback(() => void api.listProjects().then(setProjects).catch((e) => toast.error(errorMessage(e))), []);
   useEffect(load, [load]);
 
@@ -38,7 +43,7 @@ export function Home() {
     <div className="flex h-full flex-col">
       <header data-tauri-drag-region className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-panel pl-20 pr-3">
         <div data-tauri-drag-region className="flex items-center gap-2 text-[13px] font-semibold">
-          <Clapperboard className="size-4 text-accent" /> LCWD Studio
+          <Clapperboard className="size-4 text-accent" /> Substring Video Studio
           <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted">Build 1</span>
         </div>
         <Button variant="ghost" size="sm" onClick={() => go("settings")}><Settings /> Settings</Button>
@@ -49,7 +54,7 @@ export function Home() {
           <div className="mb-8 flex items-end justify-between">
             <div>
               <h1 className="text-2xl font-semibold tracking-tight">Your lectures</h1>
-              <p className="mt-1 text-sm text-muted">Import the recorded parts. LCWD Studio trims the silent start and end of each part, joins them in order with light fades, and exports.</p>
+              <p className="mt-1 text-sm text-muted">Import the recorded parts. Substring Video Studio trims the silent start and end of each part, joins them in order with light fades, and exports.</p>
             </div>
             <Button variant="primary" size="lg" onClick={() => setCreating(true)} disabled={tools !== null && !tools.ok}><Plus /> New lecture</Button>
           </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, CheckCircle2, Cpu, Film, FolderOpen, HardDrive, Lock, RefreshCw, Scissors, Share, Timer, SlidersHorizontal, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Cpu, Film, FolderOpen, HardDrive, Lock, RefreshCw, Scissors, Share, Timer, Keyboard, SlidersHorizontal, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NumberInput, Row, Segmented, Select, Switch } from "@/components/ui/controls";
@@ -11,13 +11,15 @@ import { FONT_STACKS } from "@/lib/raster";
 import { bytes, cn, errorMessage } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { JOIN_OPTIONS } from "@/features/transitions/TransitionsPanel";
+import { ShortcutList } from "@/features/help/ShortcutsDialog";
 
-type Section = "editing" | "trim" | "pauses" | "export" | "tools" | "storage" | "later";
+type Section = "editing" | "trim" | "pauses" | "export" | "shortcuts" | "tools" | "storage" | "later";
 const SECTIONS: { id: Section; label: string; icon: ReactNode }[] = [
   { id: "editing", label: "Editing defaults", icon: <Film /> },
   { id: "trim", label: "Edge trim detection", icon: <Scissors /> },
   { id: "pauses", label: "Silent pauses", icon: <Timer /> },
   { id: "export", label: "Export", icon: <Share /> },
+  { id: "shortcuts", label: "Keyboard shortcuts", icon: <Keyboard /> },
   { id: "tools", label: "FFmpeg", icon: <Cpu /> },
   { id: "storage", label: "Storage", icon: <HardDrive /> },
   { id: "later", label: "Later builds", icon: <Lock /> },
@@ -148,6 +150,11 @@ export function SettingsScreen() {
                 </div>
               </Card>
             )}
+            {section === "shortcuts" && (
+              <Card title="Keyboard shortcuts" hint="Defaults follow Camtasia for Mac, so the keys you already know work here. Press ⌘/ anywhere to see this list. Rebinding comes in a later build.">
+                <ShortcutList />
+              </Card>
+            )}
             {section === "export" && (
               <Card title="Export">
                 <Field label="Default folder">
@@ -175,7 +182,7 @@ export function SettingsScreen() {
               </Card>
             )}
             {section === "tools" && (
-              <Card title="FFmpeg" hint="LCWD Studio uses your installed FFmpeg. Leave the paths empty to detect automatically (Homebrew, /usr/local, PATH).">
+              <Card title="FFmpeg" hint="Substring Video Studio uses your installed FFmpeg. Leave the paths empty to detect automatically (Homebrew, /usr/local, PATH).">
                 <div className={cn("flex items-start gap-2 rounded-md border p-3 text-xs", tools?.ok ? "border-keep/40 bg-keep/10" : "border-remove/40 bg-remove/10")}>
                   {tools?.ok ? <CheckCircle2 className="size-4 text-keep" /> : <XCircle className="size-4 text-remove" />}
                   <div className="flex-1 space-y-0.5">

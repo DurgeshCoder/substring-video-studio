@@ -1,9 +1,9 @@
-# LCWD Studio — Product Requirements Document
+# Substring Video Studio — Product Requirements Document
 
 **Version:** 2.0 — **FINAL for Build 1** (supersedes 1.x drafts)  
 **Date:** 12 December 2026  
 **Product:** Local-first AI video editor for educators  
-**Working name:** LCWD Studio  
+**Product name:** Substring Video Studio (renamed from LCWD Studio, Dec 2026)  
 **Primary platform:** Desktop (Tauri + React + Rust); first target macOS on Apple Silicon (see §16.1)
 **Companion documents:** ARCHITECTURE.md v2.0, UI_DESIGN.md v1.0, DATABASE_DESIGN.md, PROJECT_PLAN.md (Build 1), AGENTS.md
 
@@ -57,7 +57,7 @@ Record. Let AI edit. Review. Publish.
 
 **Core workflow (creator-confirmed, v1.4):** record a lecture as several OBS parts → the app trims the silent start and end of every part → joins the parts in order → adds a fade-in at the start (and a fade-out at the end) → exports a finished MP4. The creator already stops recording during long silences, so the app does not need to remove silence inside a part. Everything else (overlays, mid-lecture silence, retakes, AI) is secondary to making this workflow reliable and hands-off.
 
-LCWD Studio reduces repetitive post-production for prerecorded programming courses while preserving the teaching content. It combines a lightweight non-destructive video editor with local analysis and optional AI-assisted editing. The initial customer is the course creator recording approximately one-hour lectures, often in multiple clips, with spoken explanations, screen demonstrations and silent typing. Longer recordings of up to three hours are a proposed validation target, not a proven capability.
+Substring Video Studio reduces repetitive post-production for prerecorded programming courses while preserving the teaching content. It combines a lightweight non-destructive video editor with local analysis and optional AI-assisted editing. The initial customer is the course creator recording approximately one-hour lectures, often in multiple clips, with spoken explanations, screen demonstrations and silent typing. Longer recordings of up to three hours are a proposed validation target, not a proven capability.
 
 ## 2. Problem and objectives
 

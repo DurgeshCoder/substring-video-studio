@@ -1,4 +1,4 @@
-# LCWD Studio — Database Design
+# Substring Video Studio — Database Design
 Version 2.0 | **FINAL for Build 1** | SQLite, local single-user metadata | Companion to PRD v2.0
 
 ## 1. Persistence strategy

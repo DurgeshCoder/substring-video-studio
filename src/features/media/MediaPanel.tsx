@@ -70,6 +70,12 @@ function OrderBanner() {
   );
 }
 
+/** Short container label from the file extension (ffprobe's container name is a long alias list). */
+function formatOf(a: Asset): string {
+  const ext = a.path.split(".").pop()?.toLowerCase();
+  return ext && ext.length <= 4 ? ext : a.info.container.split(",")[0];
+}
+
 function Status({ a }: { a: Asset }) {
   if (a.missing) return <Badge tone="remove"><XCircle className="size-3" />Missing</Badge>;
   if (a.analysisStatus === "pending" || a.analysisStatus === "running") return <Badge tone="accent"><Loader2 className="size-3 animate-spin" />Analyzing</Badge>;
@@ -111,13 +117,18 @@ export function MediaPanel() {
                   <div className="relative h-[54px] w-[96px] shrink-0 overflow-hidden rounded bg-bg">
                     {a.filmstrip ? <FilmTile fs={a.filmstrip} index={Math.min(2, a.filmstrip.count - 1)} height={54} /> : <div className="grid size-full place-items-center"><FileVideo className="size-5 text-faint" /></div>}
                     <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[10px] font-semibold">{i + 1}</span>
+                    <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[9px] font-medium uppercase text-white/80">{formatOf(a)}</span>
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[12px] font-medium" title={a.path}>{a.displayName}</div>
-                    <div className="mt-0.5 text-[11px] text-muted tabular-nums">{duration(a.durationUs)} · {a.info.height}p{Math.round(a.info.fpsNum / Math.max(1, a.info.fpsDen))} · {a.info.container}</div>
-                    <div className="mt-1 flex items-center gap-1.5">
+                    <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted tabular-nums">
+                      <span>{duration(a.durationUs)}</span>
+                      <span className="text-faint">·</span>
+                      <span>{a.info.height}p{Math.round(a.info.fpsNum / Math.max(1, a.info.fpsDen))}</span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <Status a={a} />
-                      {trimmed > 50_000 && <span className="text-[10px] text-faint">−{(trimmed / 1e6).toFixed(1)}s trimmed</span>}
+                      {trimmed > 50_000 && <span className="whitespace-nowrap text-[10px] text-faint tabular-nums">−{(trimmed / 1e6).toFixed(1)}s trimmed</span>}
                       {!part && <Badge>not on timeline</Badge>}
                     </div>
                   </div>

@@ -13,6 +13,10 @@ interface AppStore {
   jobs: Record<string, Job>;
   jobsOpen: boolean;
   exportOpen: boolean;
+  /** Home should open the New lecture dialog (⌘N). */
+  newProjectRequested: boolean;
+  requestNewProject: () => void;
+  clearNewProject: () => void;
   go: (r: Route) => void;
   back: () => void;
   openProject: (id: string) => void;
@@ -35,6 +39,9 @@ export const useApp = create<AppStore>((set, get) => ({
   jobs: {},
   jobsOpen: false,
   exportOpen: false,
+  newProjectRequested: false,
+  requestNewProject: () => set({ newProjectRequested: true, route: "home" }),
+  clearNewProject: () => set({ newProjectRequested: false }),
   go: (route) => set({ previousRoute: get().route, route }),
   back: () => set({ route: get().previousRoute === "settings" ? "home" : get().previousRoute }),
   openProject: (id) => set({ projectId: id, previousRoute: get().route, route: "editor" }),

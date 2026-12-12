@@ -1,9 +1,11 @@
 import * as T from "@radix-ui/react-tooltip";
 import type { ReactNode } from "react";
+import { kbd, type ShortcutId } from "@/lib/shortcuts";
 
 export const TooltipProvider = T.Provider;
 
-export function Tip({ content, children, side = "bottom", shortcut }: { content: ReactNode; children: ReactNode; side?: "top" | "bottom" | "left" | "right"; shortcut?: string }) {
+export function Tip({ content, children, side = "bottom", shortcut, k }: { content: ReactNode; children: ReactNode; side?: "top" | "bottom" | "left" | "right"; shortcut?: string; k?: ShortcutId }) {
+  if (k) shortcut = kbd(k);
   return (
     <T.Root delayDuration={350}>
       <T.Trigger asChild>{children}</T.Trigger>

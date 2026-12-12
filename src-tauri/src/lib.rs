@@ -60,5 +60,5 @@ pub fn run() {
             commands::list_jobs,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running LCWD Studio");
+        .expect("error while running Substring Video Studio");
 }

@@ -3,7 +3,6 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Loader2, Upload } from "lucide-react";
 import { useEditor } from "@/stores/editor";
 import { useApp } from "@/stores/app";
-import { useShortcuts } from "@/hooks/useShortcuts";
 import { TopBar } from "./TopBar";
 import { LeftPanel } from "./LeftPanel";
 import { Preview } from "@/features/player/Preview";
@@ -20,6 +19,7 @@ export function Editor({ projectId }: { projectId: string }) {
   const project = useEditor((s) => s.project);
   const showLeft = useEditor((s) => s.showLeft);
   const showRight = useEditor((s) => s.showRight);
+  const showTimeline = useEditor((s) => s.showTimeline);
   const exportOpen = useApp((s) => s.exportOpen);
   const setExportOpen = useApp((s) => s.setExportOpen);
   const [fileOver, setFileOver] = useState(false);
@@ -30,7 +30,6 @@ export function Editor({ projectId }: { projectId: string }) {
     return () => useEditor.getState().reset();
   }, [projectId, load]);
 
-  useShortcuts();
 
   // Finder → window file drop (native Tauri event).
   useEffect(() => {
@@ -69,10 +68,14 @@ export function Editor({ projectId }: { projectId: string }) {
         </div>
         {showRight && <Inspector />}
       </div>
-      <div onPointerDown={startResize} className="h-1 shrink-0 cursor-row-resize bg-border hover:bg-accent/60" />
-      <div style={{ height: timelineH }} className="shrink-0">
-        <Timeline />
-      </div>
+      {showTimeline && <>
+        <div onPointerDown={startResize} className="group relative h-1 shrink-0 cursor-row-resize bg-border transition-colors hover:bg-accent/60">
+          <span className="absolute left-1/2 top-1/2 h-0.5 w-8 -translate-x-1/2 -translate-y-1/2 rounded-full bg-border-strong group-hover:bg-white/70" />
+        </div>
+        <div style={{ height: timelineH }} className="shrink-0">
+          <Timeline />
+        </div>
+      </>}
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} />
       <div className={cn("pointer-events-none fixed inset-0 z-[90] grid place-items-center bg-accent/10 opacity-0 transition-opacity", fileOver && "opacity-100")}>
         <div className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-accent bg-panel/90 px-12 py-10 text-sm">

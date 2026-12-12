@@ -1,4 +1,4 @@
-# LCWD Studio — Implementation Plan
+# Substring Video Studio — Implementation Plan
 Version 2.0 | **FINAL for Build 1** | PRD v2.0 is authoritative
 
 ## Execution strategy

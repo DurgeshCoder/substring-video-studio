@@ -1,4 +1,4 @@
-import { ChevronLeft, Clapperboard, ListChecks, PanelLeft, PanelRight, Redo2, Settings, Share, Undo2 } from "lucide-react";
+import { ChevronLeft, Clapperboard, Keyboard, ListChecks, PanelLeft, PanelRight, Redo2, Settings, Share, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
 import { useApp } from "@/stores/app";
@@ -22,7 +22,7 @@ export function TopBar() {
 
   return (
     <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-panel pl-20 pr-3">
-      <Tip content="All lectures"><Button variant="ghost" size="icon-sm" onClick={closeProject}><ChevronLeft /></Button></Tip>
+      <Tip content="All lectures" k="home"><Button variant="ghost" size="icon-sm" onClick={closeProject}><ChevronLeft /></Button></Tip>
       <Clapperboard className="size-4 text-accent" />
       <div data-tauri-drag-region className="min-w-0">
         <div className="truncate text-[13px] font-semibold">{project?.name}</div>
@@ -34,19 +34,20 @@ export function TopBar() {
         {snapshot && <span className="text-faint">· rev {snapshot.seq} · {snapshot.label}</span>}
       </div>
       <div data-tauri-drag-region className="flex-1" />
-      <Tip content="Undo" shortcut="⌘Z"><Button variant="ghost" size="icon-sm" disabled={!snapshot?.canUndo} onClick={() => void undo()}><Undo2 /></Button></Tip>
-      <Tip content="Redo" shortcut="⇧⌘Z"><Button variant="ghost" size="icon-sm" disabled={!snapshot?.canRedo} onClick={() => void redo()}><Redo2 /></Button></Tip>
+      <Tip content="Undo" k="undo"><Button variant="ghost" size="icon-sm" disabled={!snapshot?.canUndo} onClick={() => void undo()}><Undo2 /></Button></Tip>
+      <Tip content="Redo" k="redo"><Button variant="ghost" size="icon-sm" disabled={!snapshot?.canRedo} onClick={() => void redo()}><Redo2 /></Button></Tip>
       <div className="mx-1 h-5 w-px bg-border" />
-      <Tip content="Left panel"><Button variant="ghost" size="icon-sm" className={cn(showLeft && "text-fg")} onClick={() => togglePanel("left")}><PanelLeft /></Button></Tip>
-      <Tip content="Inspector"><Button variant="ghost" size="icon-sm" className={cn(showRight && "text-fg")} onClick={() => togglePanel("right")}><PanelRight /></Button></Tip>
+      <Tip content="Tools panel" k="toolsPanel"><Button variant="ghost" size="icon-sm" className={cn(showLeft && "text-fg")} onClick={() => togglePanel("left")}><PanelLeft /></Button></Tip>
+      <Tip content="Properties panel" k="propertiesPanel"><Button variant="ghost" size="icon-sm" className={cn(showRight && "text-fg")} onClick={() => togglePanel("right")}><PanelRight /></Button></Tip>
       <Tip content="Background jobs">
         <Button variant="ghost" size="icon-sm" className="relative" onClick={() => setJobsOpen(true)}>
           <ListChecks />
           {running > 0 && <span className="absolute -right-0.5 -top-0.5 grid size-3.5 place-items-center rounded-full bg-accent text-[9px] font-bold text-white">{running}</span>}
         </Button>
       </Tip>
-      <Tip content="Settings"><Button variant="ghost" size="icon-sm" onClick={() => go("settings")}><Settings /></Button></Tip>
-      <Tip content="Export video" shortcut="⌘E"><Button variant="primary" size="sm" disabled={!hasParts} onClick={() => setExportOpen(true)}><Share /> Export</Button></Tip>
+      <Tip content="Keyboard shortcuts (Camtasia keys)" k="shortcuts"><Button variant="ghost" size="icon-sm" onClick={() => useEditor.getState().setShortcutsOpen(true)}><Keyboard /></Button></Tip>
+      <Tip content="Settings" k="settings"><Button variant="ghost" size="icon-sm" onClick={() => go("settings")}><Settings /></Button></Tip>
+      <Tip content="Export video" k="export"><Button variant="primary" size="sm" disabled={!hasParts} onClick={() => setExportOpen(true)}><Share /> Export</Button></Tip>
     </header>
   );
 }

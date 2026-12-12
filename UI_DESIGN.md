@@ -1,4 +1,4 @@
-# LCWD Studio — UI Design Specification
+# Substring Video Studio — UI Design Specification
 Version 1.0 | Final for Build 1 | Companion to PRD v2.0 and ARCHITECTURE v2.0
 
 ## 1. Design goals
@@ -30,7 +30,7 @@ Version 1.0 | Final for Build 1 | Companion to PRD v2.0 and ARCHITECTURE v2.0
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
-│ ◧ LCWD Studio   Lecture 12 – Bean Scopes ▾   ↶ ↷   Safe Review ●   ⚙   [ Export ]│  Top bar
+│ ◧ Substring Video Studio   Lecture 12 – Bean Scopes ▾   ↶ ↷   Safe Review ●   ⚙   [ Export ]│  Top bar
 ├───────────────┬──────────────────────────────────────────────┬───────────────────┤
 │ [Media]       │                                              │ INSPECTOR         │
 │ [Overlays]    │                 PREVIEW                      │ (context-aware)   │
@@ -143,7 +143,15 @@ Project name (rename inline), undo/redo, mode badge (Safe Review / Manual; Quali
 | About | Version, licences of bundled components |
 
 ## 8. Keyboard shortcuts (defaults)
-Space play/pause · J/K/L shuttle · ←/→ one frame · Shift+←/→ one second · ↑/↓ previous/next join or edit point · I/O set in/out · S or ⌘B split at playhead · Delete remove · Shift+Delete ripple delete · ⌘Z / ⇧⌘Z undo/redo · ⌘S save · ⌘E export · ⌘, settings · ⌘= / ⌘- zoom timeline · Shift+Z zoom to fit · N snapping · ⌘1 / ⌘2 toggle side panels · T add text overlay at playhead.
+Creator decision (Dec 2026): defaults follow **Camtasia for Mac** (TechSmith "Camtasia Editor Shortcuts" page) so existing muscle memory works. The single source of truth is `src/lib/shortcuts.ts`; tooltips, the ⌘/ shortcut sheet and Settings → Keyboard shortcuts all read from it. Only shortcuts for features that exist are bound.
+
+- **Playback:** Space play/pause · ⌃⌥Space return playhead · K stop · , / . step one frame (also ←/→) · K+J / K+L frame step, ⇧K+J / ⇧K+L half second · ⌃, / ⌃. previous/next clip (also ↑/↓) · ⌘↩ / ⇧⌘↩ start/end (also Home/End).
+- **Editing:** ⌘T split at playhead (also S) · ⇧⌘T split all · ⌫ delete · ⌘⌫ ripple delete · ⌘X/⌘C/⌘V/⌘D cut/copy/paste/duplicate overlay · ⌘Z / ⇧⌘Z · ⇧⌘A deselect · ⇧T add last used transition · ⇧N add annotation · ⇧⌘; snapping.
+- **Timeline view:** ⇧⌘= / ⇧⌘− zoom · ⇧⌘0 zoom to fit · ⇧⌘9 zoom to max · ⇧⌘8 zoom to selection.
+- **Panels:** ⌘1 tools panel · ⌘2 properties · ⌘3 timeline · B media · R / N library and annotations (Overlays) · T / A transitions and animations.
+- **Project:** ⌘I import · ⌘N new · ⌘. home · ⌘S (autosaved; confirms) · ⌘E export · ⌘, settings · ⇧⌘F full screen.
+- **Extras (not in Camtasia):** I/O set in/out, X clear, ⇧←/→ one second, V select, C blade, ⌘/ or ? shortcut sheet.
+- Not bound yet (feature not built): markers (⇧M), audio silence (⌥S), J/L shuttle speeds, rebinding.
 
 ## 9. Build 1 UI scope
 Built and working in Build 1: Home, editor layout, Media tab, Transitions tab (lecture fades + join crossfade/dip/cut), Review tab for trims, preview in program and source modes, inspector for parts/joins/text/image overlays, timeline with all track types, trims, joins, overlays and animations (fade, slide, scale), Export dialog (H.264/AAC, resolution, quality, encoder choice, destination, progress/cancel), Settings (General, Editing defaults, Auto trim, Export defaults, Tools, Storage, Shortcuts list).

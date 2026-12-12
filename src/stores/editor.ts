@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { api } from "@/ipc/api";
-import type { AppError, Asset, Op, OrderInfo, ProjectBundle, ProjectSummary, Snapshot, Suggestion } from "@/ipc/types";
+import type { AppError, Asset, JoinKind, Op, Overlay, OrderInfo, ProjectBundle, ProjectSummary, Snapshot, Suggestion } from "@/ipc/types";
 import { errorMessage } from "@/lib/utils";
 
 export type Selection =
@@ -31,6 +31,16 @@ interface EditorStore {
   outUs: number | null;
   showLeft: boolean;
   showRight: boolean;
+  showTimeline: boolean;
+  /** Overlay copied with ⌘C / ⌘X (pasted at the playhead with ⌘V). */
+  clipboard: Overlay | null;
+  /** Last transition the creator picked (⇧T applies it). */
+  lastJoin: { kind: JoinKind; durationUs: number } | null;
+  /** Output time where the current playback started (⌃⌥Space returns there). */
+  playStartUs: number;
+  /** Visible timeline width in px (for zoom to fit). */
+  timelineViewW: number;
+  shortcutsOpen: boolean;
   /** Immediate preview rasters while a text edit is being committed. */
   draftRasters: Record<string, string>;
   waveforms: Record<string, Uint8Array>;
@@ -55,7 +65,12 @@ interface EditorStore {
   setTool: (t: Tool) => void;
   setSnapping: (v: boolean) => void;
   setInOut: (inUs: number | null, outUs: number | null) => void;
-  togglePanel: (which: "left" | "right") => void;
+  togglePanel: (which: "left" | "right" | "timeline") => void;
+  setClipboard: (o: Overlay | null) => void;
+  setTimelineViewW: (w: number) => void;
+  setShortcutsOpen: (v: boolean) => void;
+  /** Zooms the timeline so [fromUs, toUs) fills the visible width. */
+  zoomToRange: (fromUs: number, toUs: number) => void;
   setDraftRaster: (id: string, dataUrl: string | null) => void;
   ensureWaveform: (assetId: string) => Promise<void>;
   setSourceMode: (assetId: string | null) => void;
@@ -66,6 +81,8 @@ const initial = {
   project: null, assets: [], suggestions: [], snapshot: null, order: null, loading: false, selection: null as Selection,
   playheadUs: 0, playing: false, pxPerSec: 1, leftTab: "media" as LeftTab, tool: "select" as Tool, snapping: true,
   inUs: null, outUs: null, showLeft: true, showRight: true, draftRasters: {}, waveforms: {}, sourceMode: null,
+  showTimeline: true, clipboard: null as Overlay | null, lastJoin: null as { kind: JoinKind; durationUs: number } | null,
+  playStartUs: 0, timelineViewW: 1200, shortcutsOpen: false,
 };
 
 function isStale(e: unknown) {
@@ -113,6 +130,7 @@ export const useEditor = create<EditorStore>((set, get) => ({
     try {
       const s = await api.applyEdit(project.id, snapshot.seq, op);
       set({ snapshot: s });
+      if ((op.type === "setJoin" || op.type === "setAllJoins") && op.kind !== "cut") set({ lastJoin: { kind: op.kind, durationUs: op.durationUs } });
       return true;
     } catch (e) {
       if (isStale(e)) {
@@ -205,13 +223,21 @@ export const useEditor = create<EditorStore>((set, get) => ({
     const total = get().snapshot?.layout.totalUs ?? 0;
     set({ playheadUs: Math.max(0, Math.min(us, Math.max(0, total - 1))) });
   },
-  setPlaying: (playing) => set({ playing }),
+  setPlaying: (playing) => set(playing && !get().playing ? { playing, playStartUs: get().playheadUs } : { playing }),
   setZoom: (pxPerSec) => set({ pxPerSec: Math.max(0.05, Math.min(400, pxPerSec)) }),
   setLeftTab: (leftTab) => set({ leftTab, showLeft: true }),
   setTool: (tool) => set({ tool }),
   setSnapping: (snapping) => set({ snapping }),
   setInOut: (inUs, outUs) => set({ inUs, outUs }),
-  togglePanel: (w) => (w === "left" ? set({ showLeft: !get().showLeft }) : set({ showRight: !get().showRight })),
+  togglePanel: (w) => (w === "left" ? set({ showLeft: !get().showLeft }) : w === "right" ? set({ showRight: !get().showRight }) : set({ showTimeline: !get().showTimeline })),
+  setClipboard: (clipboard) => set({ clipboard }),
+  setTimelineViewW: (timelineViewW) => set({ timelineViewW }),
+  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  zoomToRange: (fromUs, toUs) => {
+    const span = Math.max(100_000, toUs - fromUs) / 1e6;
+    get().setZoom(Math.max(1, get().timelineViewW - 60) / span);
+    window.dispatchEvent(new CustomEvent("lcwd:scroll-to", { detail: fromUs }));
+  },
   setDraftRaster: (id, url) => {
     const d = { ...get().draftRasters };
     if (url) d[id] = url;

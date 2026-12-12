@@ -4,6 +4,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { isTauri } from "@/ipc/api";
 import { useApp } from "@/stores/app";
 import { useBackendEvents } from "@/hooks/useBackendEvents";
+import { useShortcuts } from "@/hooks/useShortcuts";
+import { ShortcutsDialog } from "@/features/help/ShortcutsDialog";
 import { Home } from "@/features/home/Home";
 import { Editor } from "@/features/editor/Editor";
 import { SettingsScreen } from "@/features/settings/SettingsScreen";
@@ -14,6 +16,7 @@ export default function App() {
   const route = useApp((s) => s.route);
   const projectId = useApp((s) => s.projectId);
   useBackendEvents();
+  useShortcuts();
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -27,7 +30,7 @@ export default function App() {
     return (
       <div className="grid h-full place-items-center text-center text-sm text-muted">
         <div>
-          <div className="mb-2 text-lg font-semibold text-fg">LCWD Studio</div>
+          <div className="mb-2 text-lg font-semibold text-fg">Substring Video Studio</div>
           This interface runs inside the desktop app. Start it with <code className="rounded bg-raised px-1.5 py-0.5">npm run tauri dev</code>.
         </div>
       </div>
@@ -43,6 +46,7 @@ export default function App() {
       </div>
       <JobsDrawer />
       <DragGhost />
+      <ShortcutsDialog />
       <Toaster theme="dark" position="bottom-right" richColors closeButton toastOptions={{ className: "!bg-raised !border-border-strong" }} />
     </TooltipProvider>
   );
