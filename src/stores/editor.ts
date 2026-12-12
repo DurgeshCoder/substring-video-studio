@@ -1,0 +1,229 @@
+import { create } from "zustand";
+import { toast } from "sonner";
+import { api } from "@/ipc/api";
+import type { AppError, Asset, Op, OrderInfo, ProjectBundle, ProjectSummary, Snapshot, Suggestion } from "@/ipc/types";
+import { errorMessage } from "@/lib/utils";
+
+export type Selection =
+  | { type: "part"; id: string }
+  | { type: "join"; index: number }
+  | { type: "overlay"; id: string }
+  | null;
+
+export type LeftTab = "media" | "overlays" | "transitions" | "review";
+export type Tool = "select" | "blade";
+
+interface EditorStore {
+  project: ProjectSummary | null;
+  assets: Asset[];
+  suggestions: Suggestion[];
+  snapshot: Snapshot | null;
+  order: OrderInfo | null;
+  loading: boolean;
+  selection: Selection;
+  playheadUs: number;
+  playing: boolean;
+  pxPerSec: number;
+  leftTab: LeftTab;
+  tool: Tool;
+  snapping: boolean;
+  inUs: number | null;
+  outUs: number | null;
+  showLeft: boolean;
+  showRight: boolean;
+  /** Immediate preview rasters while a text edit is being committed. */
+  draftRasters: Record<string, string>;
+  waveforms: Record<string, Uint8Array>;
+  sourceMode: string | null; // asset id previewed in source mode
+
+  load: (projectId: string) => Promise<void>;
+  applyBundle: (b: ProjectBundle) => void;
+  refresh: () => Promise<void>;
+  edit: (op: Op) => Promise<boolean>;
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+  resolve: (id: string, approve: boolean) => Promise<void>;
+  approveAll: () => Promise<void>;
+  importPaths: (paths: string[]) => Promise<void>;
+  setSelection: (s: Selection) => void;
+  setPlayhead: (us: number) => void;
+  setPlaying: (p: boolean) => void;
+  setZoom: (pxPerSec: number) => void;
+  setLeftTab: (t: LeftTab) => void;
+  setTool: (t: Tool) => void;
+  setSnapping: (v: boolean) => void;
+  setInOut: (inUs: number | null, outUs: number | null) => void;
+  togglePanel: (which: "left" | "right") => void;
+  setDraftRaster: (id: string, dataUrl: string | null) => void;
+  ensureWaveform: (assetId: string) => Promise<void>;
+  setSourceMode: (assetId: string | null) => void;
+  reset: () => void;
+}
+
+const initial = {
+  project: null, assets: [], suggestions: [], snapshot: null, order: null, loading: false, selection: null as Selection,
+  playheadUs: 0, playing: false, pxPerSec: 1, leftTab: "media" as LeftTab, tool: "select" as Tool, snapping: true,
+  inUs: null, outUs: null, showLeft: true, showRight: true, draftRasters: {}, waveforms: {}, sourceMode: null,
+};
+
+function isStale(e: unknown) {
+  return typeof e === "object" && e !== null && (e as AppError).code === "STALE_REVISION";
+}
+
+export const useEditor = create<EditorStore>((set, get) => ({
+  ...initial,
+
+  load: async (projectId) => {
+    set({ ...initial, loading: true });
+    try {
+      const b = await api.openProject(projectId);
+      get().applyBundle(b);
+      // Fit timeline on first load.
+      const total = b.snapshot.layout.totalUs / 1e6;
+      if (total > 0) set({ pxPerSec: Math.max(0.2, Math.min(120, 1100 / total)) });
+    } catch (e) {
+      toast.error(`Could not open project: ${errorMessage(e)}`);
+    } finally {
+      set({ loading: false });
+    }
+  },
+
+  applyBundle: (b) => {
+    set({ project: b.project, assets: b.assets, suggestions: b.suggestions, snapshot: b.snapshot, order: b.order });
+    b.assets.forEach((a) => {
+      if (a.waveformPath && !get().waveforms[a.id]) void get().ensureWaveform(a.id);
+    });
+  },
+
+  refresh: async () => {
+    const p = get().project;
+    if (!p) return;
+    try {
+      get().applyBundle(await api.getBundle(p.id));
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  },
+
+  edit: async (op) => {
+    const { snapshot, project } = get();
+    if (!snapshot || !project) return false;
+    try {
+      const s = await api.applyEdit(project.id, snapshot.seq, op);
+      set({ snapshot: s });
+      return true;
+    } catch (e) {
+      if (isStale(e)) {
+        await get().refresh();
+        toast.warning("The project changed — reloaded. Please repeat the edit.");
+      } else toast.error(errorMessage(e));
+      return false;
+    }
+  },
+
+  undo: async () => {
+    const p = get().project;
+    if (!p || !get().snapshot?.canUndo) return;
+    const s = await api.undo(p.id);
+    set({ snapshot: s });
+    await get().refresh();
+  },
+  redo: async () => {
+    const p = get().project;
+    if (!p || !get().snapshot?.canRedo) return;
+    const s = await api.redo(p.id);
+    set({ snapshot: s });
+    await get().refresh();
+  },
+
+  resolve: async (id, approve) => {
+    const { project, snapshot } = get();
+    if (!project || !snapshot) return;
+    try {
+      const r = await api.resolveSuggestion(project.id, id, approve, snapshot.seq);
+      set({ snapshot: r.snapshot, suggestions: r.suggestions });
+    } catch (e) {
+      if (isStale(e)) await get().refresh();
+      toast.error(errorMessage(e));
+    }
+  },
+
+  approveAll: async () => {
+    const { project, snapshot } = get();
+    if (!project || !snapshot) return;
+    try {
+      const r = await api.approveAllSafe(project.id, snapshot.seq);
+      set({ snapshot: r.snapshot, suggestions: r.suggestions });
+      toast.success("Safe trims approved. Items that need review were left for you.");
+    } catch (e) {
+      if (isStale(e)) await get().refresh();
+      toast.error(errorMessage(e));
+    }
+  },
+
+  importPaths: async (paths) => {
+    const p = get().project;
+    if (!p || paths.length === 0) return;
+    const t = toast.loading(`Importing ${paths.length} file(s)…`);
+    try {
+      const r = await api.importMedia(p.id, paths);
+      get().applyBundle(r.bundle);
+      const total = r.bundle.snapshot.layout.totalUs / 1e6;
+      if (total > 0) set({ pxPerSec: Math.max(0.2, Math.min(120, 1100 / total)) });
+      toast.dismiss(t);
+      if (r.errors.length) toast.warning(r.errors.join("\n"), { duration: 8000 });
+      else toast.success("Imported. Analyzing silent starts and ends…");
+    } catch (e) {
+      toast.dismiss(t);
+      toast.error(errorMessage(e));
+    }
+  },
+
+  setSelection: (selection) => set({ selection }),
+  setPlayhead: (us) => {
+    const total = get().snapshot?.layout.totalUs ?? 0;
+    set({ playheadUs: Math.max(0, Math.min(us, Math.max(0, total - 1))) });
+  },
+  setPlaying: (playing) => set({ playing }),
+  setZoom: (pxPerSec) => set({ pxPerSec: Math.max(0.05, Math.min(400, pxPerSec)) }),
+  setLeftTab: (leftTab) => set({ leftTab, showLeft: true }),
+  setTool: (tool) => set({ tool }),
+  setSnapping: (snapping) => set({ snapping }),
+  setInOut: (inUs, outUs) => set({ inUs, outUs }),
+  togglePanel: (w) => (w === "left" ? set({ showLeft: !get().showLeft }) : set({ showRight: !get().showRight })),
+  setDraftRaster: (id, url) => {
+    const d = { ...get().draftRasters };
+    if (url) d[id] = url;
+    else delete d[id];
+    set({ draftRasters: d });
+  },
+  ensureWaveform: async (assetId) => {
+    try {
+      const b64 = await api.getWaveform(assetId);
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      set({ waveforms: { ...get().waveforms, [assetId]: arr } });
+    } catch {
+      /* not ready yet */
+    }
+  },
+  setSourceMode: (sourceMode) => set({ sourceMode, playing: false }),
+  reset: () => set({ ...initial }),
+}));
+
+/** Frame rate of the first part (used for timecode and frame stepping). */
+export function useFps(): number {
+  return useEditor((s) => {
+    const first = s.snapshot?.timeline.parts[0];
+    const a = first ? s.assets.find((x) => x.id === first.assetId) : undefined;
+    return a && a.info.fpsDen ? a.info.fpsNum / a.info.fpsDen : 30;
+  });
+}
+
+/** Output frame size (first part's source size). */
+export function useFrameSize(): { w: number; h: number } {
+  const first = useEditor((s) => s.snapshot?.timeline.parts[0]?.assetId);
+  const asset = useEditor((s) => s.assets.find((a) => a.id === first));
+  return { w: asset?.info.width || 1920, h: asset?.info.height || 1080 };
+}

@@ -1,0 +1,619 @@
+//! Compiles an immutable timeline snapshot + export settings into an ffmpeg
+//! argument list and filter script. No shell is involved anywhere.
+
+use crate::error::{AppError, AppResult};
+use crate::media::probe::MediaInfo;
+use crate::timeline::{AnimKind, JoinKind, Layout, Overlay, Timeline};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExportSettings {
+    pub resolution: String, // original | 1080p | 720p | custom
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub fps: String,     // source | 30 | 60
+    pub codec: String,   // h264 | hevc
+    pub quality: String, // high | balanced | small | custom
+    pub bitrate_kbps: Option<u32>,
+    pub encoder: String, // hardware | software
+    pub audio_bitrate_kbps: u32,
+    pub range: String, // all | inout
+    pub in_us: Option<i64>,
+    pub out_us: Option<i64>,
+    pub dest_path: String,
+    pub overwrite: bool,
+    pub write_report: bool,
+}
+
+impl Default for ExportSettings {
+    fn default() -> Self {
+        Self {
+            resolution: "original".into(),
+            width: None,
+            height: None,
+            fps: "source".into(),
+            codec: "h264".into(),
+            quality: "high".into(),
+            bitrate_kbps: None,
+            encoder: "hardware".into(),
+            audio_bitrate_kbps: 192,
+            range: "all".into(),
+            in_us: None,
+            out_us: None,
+            dest_path: String::new(),
+            overwrite: false,
+            write_report: true,
+        }
+    }
+}
+
+pub struct AssetRef {
+    pub path: PathBuf,
+    pub info: MediaInfo,
+}
+
+#[derive(Debug, Clone)]
+pub struct Compiled {
+    /// Input arguments (each part, then each overlay image).
+    pub input_args: Vec<String>,
+    pub filter: String,
+    pub codec_args: Vec<String>,
+    pub expected_us: i64,
+    pub width: i64,
+    pub height: i64,
+    pub fps_num: i64,
+    pub fps_den: i64,
+    pub notes: Vec<String>,
+}
+
+fn s(us: i64) -> String {
+    format!("{:.6}", us as f64 / 1e6)
+}
+
+fn even(v: f64) -> i64 {
+    ((v / 2.0).round() as i64 * 2).max(2)
+}
+
+pub fn target_size(es: &ExportSettings, src: &MediaInfo) -> AppResult<(i64, i64)> {
+    let aspect = if src.height > 0 {
+        src.width as f64 / src.height as f64
+    } else {
+        16.0 / 9.0
+    };
+    Ok(match es.resolution.as_str() {
+        "original" => (even(src.width as f64), even(src.height as f64)),
+        "1080p" => (even(1080.0 * aspect), 1080),
+        "720p" => (even(720.0 * aspect), 720),
+        "custom" => match (es.width, es.height) {
+            (Some(w), Some(h)) if (16..=7680).contains(&w) && (16..=4320).contains(&h) => (even(w as f64), even(h as f64)),
+            _ => return Err(AppError::Invalid("Custom size must be 16–7680 × 16–4320".into())),
+        },
+        other => return Err(AppError::Invalid(format!("Unknown resolution {other}"))),
+    })
+}
+
+fn target_fps(es: &ExportSettings, src: &MediaInfo) -> AppResult<(i64, i64)> {
+    Ok(match es.fps.as_str() {
+        "source" if src.fps_num > 0 && src.fps_den > 0 => (src.fps_num, src.fps_den),
+        "source" => (30, 1),
+        "30" => (30, 1),
+        "60" => (60, 1),
+        o => return Err(AppError::Invalid(format!("Unknown frame rate {o}"))),
+    })
+}
+
+pub fn video_bitrate_kbps(es: &ExportSettings, w: i64, h: i64, fps: f64) -> u32 {
+    if let (Some(b), "custom") = (es.bitrate_kbps, es.quality.as_str()) {
+        return b.clamp(200, 200_000);
+    }
+    let base = match es.quality.as_str() {
+        "high" => 10_000.0,
+        "small" => 3_000.0,
+        _ => 6_000.0,
+    };
+    let scale = (w * h) as f64 / (1920.0 * 1080.0) * (fps / 30.0).max(1.0);
+    (base * scale.max(0.1)).round() as u32
+}
+
+fn codec_args(
+    es: &ExportSettings,
+    w: i64,
+    h: i64,
+    fps: f64,
+    has_vt: bool,
+    has_hevc_vt: bool,
+    notes: &mut Vec<String>,
+) -> AppResult<Vec<String>> {
+    let kbps = video_bitrate_kbps(es, w, h, fps);
+    let mut a: Vec<String> = Vec::new();
+    let hw = es.encoder == "hardware";
+    match (es.codec.as_str(), hw) {
+        ("hevc", _) => {
+            if !has_hevc_vt {
+                return Err(AppError::Invalid(
+                    "HEVC export needs the hardware encoder, which is not available".into(),
+                ));
+            }
+            if !hw {
+                notes.push("HEVC uses the hardware encoder (software HEVC is not available in Build 1).".into());
+            }
+            a.extend(["-c:v", "hevc_videotoolbox", "-tag:v", "hvc1"].map(String::from));
+            a.extend(["-b:v".into(), format!("{kbps}k")]);
+        }
+        ("h264", true) if has_vt => {
+            a.extend(["-c:v", "h264_videotoolbox", "-profile:v", "high"].map(String::from));
+            a.extend([
+                "-b:v".into(),
+                format!("{kbps}k"),
+                "-maxrate".into(),
+                format!("{}k", kbps * 3 / 2),
+                "-bufsize".into(),
+                format!("{}k", kbps * 2),
+            ]);
+        }
+        ("h264", _) => {
+            if hw {
+                notes.push("Hardware encoder unavailable; used software x264.".into());
+            }
+            a.extend(["-c:v", "libx264", "-preset", "medium", "-profile:v", "high"].map(String::from));
+            if es.quality == "custom" {
+                a.extend(["-b:v".into(), format!("{kbps}k")]);
+            } else {
+                let crf = match es.quality.as_str() {
+                    "high" => "18",
+                    "small" => "25",
+                    _ => "21",
+                };
+                a.extend(["-crf".into(), crf.into()]);
+            }
+        }
+        (o, _) => return Err(AppError::Invalid(format!("Unknown codec {o}"))),
+    }
+    a.extend(["-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000"].map(String::from));
+    a.extend(["-b:a".into(), format!("{}k", es.audio_bitrate_kbps.clamp(64, 320))]);
+    a.extend(["-movflags", "+faststart"].map(String::from));
+    Ok(a)
+}
+
+/// ffmpeg expression: eased 0→1 progress of the in-animation, eased 0→1 of out.
+fn ease_in_expr(start: i64, dur: i64) -> String {
+    format!("(1-pow(1-clip((t-{})/{},0,1),3))", s(start), s(dur.max(1)))
+}
+fn ease_out_expr(start: i64, dur: i64) -> String {
+    format!("pow(clip((t-{})/{},0,1),3)", s(start), s(dur.max(1)))
+}
+
+/// Pixel offset expressions for slide animations (5% of the frame), matching src/shared/anim.ts.
+pub fn overlay_position(o: &Overlay, w: i64, h: i64) -> (String, String) {
+    let x0 = (o.x * w as f64).round() as i64;
+    let y0 = (o.y * h as f64).round() as i64;
+    let mut x = x0.to_string();
+    let mut y = y0.to_string();
+    let out_start = o.end_us - o.anim_out.duration_us;
+    if o.anim_in.duration_us > 0 {
+        match o.anim_in.kind {
+            AnimKind::SlideUp => {
+                y = format!(
+                    "{y}+(1-{})*{}",
+                    ease_in_expr(o.start_us, o.anim_in.duration_us),
+                    (h as f64 * 0.05).round()
+                )
+            }
+            AnimKind::SlideLeft => {
+                x = format!(
+                    "{x}+(1-{})*{}",
+                    ease_in_expr(o.start_us, o.anim_in.duration_us),
+                    (w as f64 * 0.05).round()
+                )
+            }
+            _ => {}
+        }
+    }
+    if o.anim_out.duration_us > 0 {
+        match o.anim_out.kind {
+            AnimKind::SlideUp => {
+                y = format!(
+                    "{y}-{}*{}",
+                    ease_out_expr(out_start, o.anim_out.duration_us),
+                    (h as f64 * 0.05).round()
+                )
+            }
+            AnimKind::SlideLeft => {
+                x = format!(
+                    "{x}-{}*{}",
+                    ease_out_expr(out_start, o.anim_out.duration_us),
+                    (w as f64 * 0.05).round()
+                )
+            }
+            _ => {}
+        }
+    }
+    (x, y)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compile(
+    t: &Timeline,
+    l: &Layout,
+    assets: &HashMap<String, AssetRef>,
+    audio_index: usize,
+    es: &ExportSettings,
+    has_vt: bool,
+    has_hevc_vt: bool,
+) -> AppResult<Compiled> {
+    if t.parts.is_empty() {
+        return Err(AppError::Invalid("Nothing to export: the timeline has no parts".into()));
+    }
+    let first = assets
+        .get(&t.parts[0].asset_id)
+        .ok_or_else(|| AppError::NotFound("Missing media for first part".into()))?;
+    let (w, h) = target_size(es, &first.info)?;
+    let (fn_, fd) = target_fps(es, &first.info)?;
+    let fps_expr = format!("{fn_}/{fd}");
+    let mut notes = Vec::new();
+    let mut inputs: Vec<String> = Vec::new();
+    let mut f = String::new();
+
+    if l.parts.len() != t.parts.len() {
+        return Err(AppError::Invalid("Internal: layout does not match the timeline".into()));
+    }
+    // Render the layout's effective ranges (trims + join tightening), exactly what preview plays.
+    for (i, p) in l.parts.iter().enumerate() {
+        let a = assets
+            .get(&p.asset_id)
+            .ok_or_else(|| AppError::NotFound(format!("Missing media for part {}", i + 1)))?;
+        let r = p.source_out_us - p.source_in_us;
+        // Join smoothing: soft fades over non-speech padding only (linear, mirrored in preview).
+        let mut env = String::new();
+        if p.audio_lead_fade_us > 0 {
+            let _ = write!(env, ",afade=t=in:st=0:d={}", s(p.audio_lead_fade_us));
+        }
+        if p.audio_tail_fade_us > 0 {
+            let _ = write!(env, ",afade=t=out:st={}:d={}", s(r - p.audio_tail_fade_us), s(p.audio_tail_fade_us));
+        }
+        inputs.extend([
+            "-ss".into(),
+            s(p.source_in_us),
+            "-t".into(),
+            s(r),
+            "-i".into(),
+            a.path.display().to_string(),
+        ]);
+        let _ = writeln!(
+            f,
+            "[{i}:v:0]setpts=PTS-STARTPTS,fps={fps_expr},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,trim=duration={}[v{i}];",
+            s(r)
+        );
+        match a.info.audio.get(audio_index.min(a.info.audio.len().saturating_sub(1))) {
+            Some(tr) if !a.info.audio.is_empty() => {
+                let _ = writeln!(
+                    f,
+                    "[{i}:a:{}]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={},atrim=duration={}{env}[a{i}];",
+                    tr.audio_index,
+                    s(r),
+                    s(r)
+                );
+            }
+            _ => {
+                notes.push(format!("Part {} has no audio; silence inserted.", i + 1));
+                let _ = writeln!(f, "anullsrc=r=48000:cl=stereo,atrim=duration={}[a{i}];", s(r));
+            }
+        }
+    }
+
+    let (mut cv, mut ca) = ("v0".to_string(), "a0".to_string());
+    let retained = |k: usize| l.parts[k].source_out_us - l.parts[k].source_in_us;
+    let mut cur_len = retained(0);
+    for (j, jl) in l.joins.iter().enumerate() {
+        let next = j + 1;
+        let nr = retained(next);
+        let (ov, oa) = (format!("vx{j}"), format!("ax{j}"));
+        if jl.effective_us > 0 {
+            let tr = if jl.kind == JoinKind::Dip { "fadeblack" } else { "fade" };
+            let _ = writeln!(
+                f,
+                "[{cv}][v{next}]xfade=transition={tr}:duration={}:offset={}[{ov}];",
+                s(jl.effective_us),
+                s(cur_len - jl.effective_us)
+            );
+            let _ = writeln!(f, "[{ca}][a{next}]acrossfade=d={}:c1=tri:c2=tri[{oa}];", s(jl.effective_us));
+        } else {
+            let _ = writeln!(f, "[{cv}][{ca}][v{next}][a{next}]concat=n=2:v=1:a=1[{ov}][{oa}];");
+        }
+        cur_len += nr - jl.effective_us;
+        cv = ov;
+        ca = oa;
+    }
+    if cur_len != l.total_us {
+        return Err(AppError::Invalid("Internal: render length differs from layout".into()));
+    }
+    let total = l.total_us;
+
+    // Lecture fades.
+    let mut vf = Vec::new();
+    if l.fade_in.video_us > 0 {
+        vf.push(format!("fade=t=in:st=0:d={}", s(l.fade_in.video_us)));
+    }
+    if l.fade_out.video_us > 0 {
+        vf.push(format!(
+            "fade=t=out:st={}:d={}",
+            s(total - l.fade_out.video_us),
+            s(l.fade_out.video_us)
+        ));
+    }
+    let mut af = Vec::new();
+    if l.fade_in.audio_us > 0 {
+        af.push(format!("afade=t=in:st=0:d={}", s(l.fade_in.audio_us)));
+    }
+    if l.fade_out.audio_us > 0 {
+        af.push(format!(
+            "afade=t=out:st={}:d={}",
+            s(total - l.fade_out.audio_us),
+            s(l.fade_out.audio_us)
+        ));
+    }
+    let _ = writeln!(f, "[{cv}]{}[vbase];", if vf.is_empty() { "null".into() } else { vf.join(",") });
+    let _ = writeln!(f, "[{ca}]{}[abase];", if af.is_empty() { "anull".into() } else { af.join(",") });
+
+    // Overlays (sorted by track = z-order).
+    let mut ovs: Vec<&Overlay> = t.overlays.iter().filter(|o| o.start_us < total).collect();
+    ovs.sort_by_key(|o| o.track);
+    let mut base = "vbase".to_string();
+    for (k, o) in ovs.iter().enumerate() {
+        let raster = o.raster_path.as_deref().filter(|p| !p.is_empty()).ok_or_else(|| {
+            AppError::Invalid(format!(
+                "Overlay \"{}\" has not been rendered yet — select it once and retry",
+                o.name
+            ))
+        })?;
+        let idx = t.parts.len() + k;
+        inputs.extend([
+            "-loop".into(),
+            "1".into(),
+            "-framerate".into(),
+            fps_expr.clone(),
+            "-t".into(),
+            s(total),
+            "-i".into(),
+            raster.to_string(),
+        ]);
+        let pw = even(o.w * w as f64);
+        let ph = even(o.h * h as f64);
+        let end = o.end_us.min(total);
+        let mut chain = vec![format!("format=rgba,scale={pw}:{ph}")];
+        if o.opacity < 0.999 {
+            chain.push(format!("colorchannelmixer=aa={:.3}", o.opacity));
+        }
+        if o.anim_in.kind != AnimKind::None && o.anim_in.duration_us > 0 {
+            chain.push(format!("fade=t=in:st={}:d={}:alpha=1", s(o.start_us), s(o.anim_in.duration_us)));
+        }
+        if o.anim_out.kind != AnimKind::None && o.anim_out.duration_us > 0 {
+            chain.push(format!(
+                "fade=t=out:st={}:d={}:alpha=1",
+                s(end - o.anim_out.duration_us),
+                s(o.anim_out.duration_us)
+            ));
+        }
+        let _ = writeln!(f, "[{idx}:v]{}[ov{k}];", chain.join(","));
+        let (x, y) = overlay_position(o, w, h);
+        let out = format!("vo{k}");
+        let _ = writeln!(
+            f,
+            "[{base}][ov{k}]overlay=x='{x}':y='{y}':eval=frame:enable='between(t,{},{})'[{out}];",
+            s(o.start_us),
+            s(end)
+        );
+        base = out;
+    }
+
+    // Optional in/out range.
+    let mut expected = total;
+    let (vt, at) = if es.range == "inout" {
+        let a = es.in_us.unwrap_or(0).clamp(0, total);
+        let b = es.out_us.unwrap_or(total).clamp(0, total);
+        if b - a < 200_000 {
+            return Err(AppError::InvalidRange("Export range must be at least 0.2 s".into()));
+        }
+        expected = b - a;
+        (
+            format!("trim=start={}:end={},setpts=PTS-STARTPTS", s(a), s(b)),
+            format!("atrim=start={}:end={},asetpts=PTS-STARTPTS", s(a), s(b)),
+        )
+    } else {
+        ("null".into(), "anull".into())
+    };
+    let _ = writeln!(f, "[{base}]{vt}[vout];");
+    let _ = write!(f, "[abase]{at}[aout]");
+
+    let codec_args = codec_args(es, w, h, fn_ as f64 / fd as f64, has_vt, has_hevc_vt, &mut notes)?;
+    Ok(Compiled {
+        input_args: inputs,
+        filter: f,
+        codec_args,
+        expected_us: expected,
+        width: w,
+        height: h,
+        fps_num: fn_,
+        fps_den: fd,
+        notes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::probe::AudioStream;
+    use crate::timeline::*;
+
+    fn info() -> MediaInfo {
+        MediaInfo {
+            container: "mov,mp4".into(),
+            duration_us: 10_000_000,
+            video_codec: "h264".into(),
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            variable_frame_rate: false,
+            pix_fmt: None,
+            keyframe_interval_us: None,
+            audio: vec![AudioStream {
+                audio_index: 0,
+                stream_index: 1,
+                codec: "aac".into(),
+                channels: 2,
+                sample_rate: 48000,
+                title: None,
+            }],
+            chapters: vec![],
+            size_bytes: 0,
+            preview_native: true,
+        }
+    }
+
+    fn setup(kind: JoinKind) -> (Timeline, Layout, HashMap<String, AssetRef>) {
+        let parts = vec![
+            Part {
+                id: "p1".into(),
+                asset_id: "a".into(),
+                source_in_us: 1_000_000,
+                source_out_us: 9_000_000,
+                asset_duration_us: 10_000_000,
+            },
+            Part {
+                id: "p2".into(),
+                asset_id: "b".into(),
+                source_in_us: 500_000,
+                source_out_us: 9_500_000,
+                asset_duration_us: 10_000_000,
+            },
+        ];
+        let mut t = apply(
+            &Timeline::default(),
+            &Op::AddParts {
+                parts,
+                join: Join {
+                    kind,
+                    duration_us: 400_000,
+                },
+            },
+        )
+        .unwrap();
+        t.fade_in_us = 1_000_000;
+        t.fade_out_us = 1_000_000;
+        let mut sp = HashMap::new();
+        sp.insert(
+            "a".to_string(),
+            SpeechBounds {
+                start_us: 1_400_000,
+                end_us: 8_200_000,
+            },
+        );
+        sp.insert(
+            "b".to_string(),
+            SpeechBounds {
+                start_us: 900_000,
+                end_us: 8_700_000,
+            },
+        );
+        let l = compute_layout(&t, &sp);
+        let mut assets = HashMap::new();
+        assets.insert(
+            "a".into(),
+            AssetRef {
+                path: "/x/12.1.mp4".into(),
+                info: info(),
+            },
+        );
+        assets.insert(
+            "b".into(),
+            AssetRef {
+                path: "/x/12.2.mp4".into(),
+                info: info(),
+            },
+        );
+        (t, l, assets)
+    }
+
+    #[test]
+    fn crossfade_graph_offsets_match_layout() {
+        let (t, l, a) = setup(JoinKind::Crossfade);
+        let c = compile(&t, &l, &a, 0, &ExportSettings::default(), true, true).unwrap();
+        assert!(c.filter.contains("xfade=transition=fade:duration=0.400000:offset=7.600000"));
+        assert!(c.filter.contains("acrossfade=d=0.400000"));
+        assert_eq!(c.expected_us, 8_000_000 + 9_000_000 - 400_000);
+        assert!(
+            c.filter.contains("afade=t=in:st=0:d=0.400000"),
+            "audio fade-in clamped to lead padding"
+        );
+        assert!(c.filter.contains("fade=t=in:st=0:d=1.000000"));
+        assert!(c.input_args.contains(&"1.000000".to_string()));
+        assert!(c.codec_args.contains(&"h264_videotoolbox".to_string()));
+    }
+
+    #[test]
+    fn cut_uses_concat_and_software_fallback() {
+        let (t, l, a) = setup(JoinKind::Cut);
+        let es = ExportSettings {
+            encoder: "hardware".into(),
+            ..Default::default()
+        };
+        let c = compile(&t, &l, &a, 0, &es, false, false).unwrap();
+        assert!(c.filter.contains("concat=n=2:v=1:a=1"));
+        assert!(c.codec_args.contains(&"libx264".to_string()));
+        assert!(!c.notes.is_empty());
+    }
+
+    #[test]
+    fn overlay_requires_raster_and_uses_enable_window() {
+        let (mut t, _, a) = setup(JoinKind::Cut);
+        let mut o = Overlay {
+            id: "o1".into(),
+            kind: OverlayKind::Text,
+            name: "Title".into(),
+            track: 0,
+            start_us: 2_000_000,
+            end_us: 6_000_000,
+            x: 0.1,
+            y: 0.7,
+            w: 0.5,
+            h: 0.1,
+            opacity: 1.0,
+            anim_in: Anim {
+                kind: AnimKind::SlideUp,
+                duration_us: 500_000,
+            },
+            anim_out: Anim {
+                kind: AnimKind::Fade,
+                duration_us: 500_000,
+            },
+            style: serde_json::json!({}),
+            text: Some("Bean Scopes".into()),
+            image_path: None,
+            raster_path: None,
+        };
+        t.overlays.push(o.clone());
+        let l = compute_layout(&t, &HashMap::new());
+        assert!(compile(&t, &l, &a, 0, &ExportSettings::default(), true, true).is_err());
+        o.raster_path = Some("/tmp/o1.png".into());
+        t.overlays[0] = o;
+        let c = compile(&t, &l, &a, 0, &ExportSettings::default(), true, true).unwrap();
+        assert!(c.filter.contains("enable='between(t,2.000000,6.000000)'"));
+        assert!(c.filter.contains("fade=t=in:st=2.000000:d=0.500000:alpha=1"));
+        assert!(c.filter.contains("fade=t=out:st=5.500000:d=0.500000:alpha=1"));
+        assert!(c.filter.contains("y='756+(1-(1-pow(1-clip((t-2.000000)/0.500000,0,1),3)))*54'"));
+    }
+
+    #[test]
+    fn sizes_preserve_aspect() {
+        let es = ExportSettings {
+            resolution: "720p".into(),
+            ..Default::default()
+        };
+        assert_eq!(target_size(&es, &info()).unwrap(), (1280, 720));
+    }
+}

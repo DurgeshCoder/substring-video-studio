@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0b0d10;
+  --color-panel: #121519;
+  --color-panel-2: #171b20;
+  --color-raised: #1d2228;
+  --color-hover: #252b33;
+  --color-border: #262c34;
+  --color-border-strong: #343c46;
+  --color-fg: #e6e9ee;
+  --color-muted: #9aa3ae;
+  --color-faint: #6b7480;
+  --color-accent: #5b8cff;
+  --color-accent-strong: #3d74ff;
+  --color-keep: #3ccf8e;
+  --color-review: #f5b942;
+  --color-remove: #f0616d;
+  --color-overlay: #4fb3ff;
+  --color-transition: #a78bfa;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --radius-panel: 10px;
+}
+
+:root {
+  color-scheme: dark;
+  font-size: 13px;
+}
+html, body, #root { height: 100%; margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; overflow: hidden; user-select: none; }
+input, textarea, [contenteditable] { user-select: text; }
+.tabular { font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+.drag-region { -webkit-app-region: drag; }
+.no-drag { -webkit-app-region: no-drag; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #2b323b; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #3a434e; background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-track { background: transparent; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.hatch, .hatch-remove { background-image: repeating-linear-gradient(135deg, rgba(240,97,109,.55) 0 4px, rgba(240,97,109,.12) 4px 8px); }
+.hatch-review { background-image: repeating-linear-gradient(135deg, rgba(245,185,66,.6) 0 4px, rgba(245,185,66,.12) 4px 8px); }
+.checker { background-image: conic-gradient(#1a1e23 25%, #15181c 0 50%, #1a1e23 0 75%, #15181c 0); background-size: 16px 16px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

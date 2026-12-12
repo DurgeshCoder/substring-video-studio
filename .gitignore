@@ -1,0 +1,21 @@
+# Real recordings and media: never commit (AGENTS.md rule 1, README privacy)
+*.mp4
+*.mov
+*.mkv
+*.m4a
+*.wav
+fixtures/real/
+
+# Build output, caches, local data
+node_modules/
+dist/
+src-tauri/target/
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+*.tsbuildinfo
