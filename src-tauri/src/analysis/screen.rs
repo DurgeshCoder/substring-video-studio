@@ -6,7 +6,7 @@ use crate::tools::Tools;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const FW: usize = 480;
 pub const FH: usize = 270;
@@ -69,7 +69,7 @@ pub struct ScreenActivity {
 
 /// Samples [start, start+dur) at 2 fps and reports tile changes.
 pub fn scan_region(tools: &Tools, path: &Path, start_us: i64, dur_us: i64, masks: &[NormRect]) -> AppResult<ScreenActivity> {
-    let mut child = Command::new(&tools.ffmpeg)
+    let mut child = crate::tools::cmd(&tools.ffmpeg)
         .args([
             "-v",
             "error",

@@ -21,7 +21,7 @@ export function TopBar() {
   const hasParts = (snapshot?.timeline.parts.length ?? 0) > 0;
 
   return (
-    <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-panel pl-20 pr-3">
+    <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-panel pl-[var(--titlebar-inset)] pr-3">
       <Tip content="All lectures" k="home"><Button variant="ghost" size="icon-sm" onClick={closeProject}><ChevronLeft /></Button></Tip>
       <Clapperboard className="size-4 text-accent" />
       <div data-tauri-drag-region className="min-w-0">

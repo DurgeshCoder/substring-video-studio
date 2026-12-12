@@ -96,7 +96,7 @@ pub async fn render(
     on_progress: &(dyn Fn(f64) + Send + Sync),
     cancel: &mut watch::Receiver<bool>,
 ) -> AppResult<()> {
-    let mut cmd = Command::new(&tools.ffmpeg);
+    let mut cmd = crate::tools::cmd_async(&tools.ffmpeg);
     cmd.args(["-hide_banner", "-nostdin", "-y"]);
     cmd.args(&c.input_args);
     cmd.arg("-/filter_complex").arg(filter_path);
@@ -122,7 +122,7 @@ pub async fn validate(
     on_progress: &(dyn Fn(f64) + Send + Sync),
     cancel: &mut watch::Receiver<bool>,
 ) -> AppResult<Validation> {
-    let out = Command::new(&tools.ffprobe)
+    let out = crate::tools::cmd_async(&tools.ffprobe)
         .args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"])
         .arg(file)
         .output()
@@ -172,7 +172,7 @@ pub async fn validate(
         ));
     }
     if full_decode && val.problems.is_empty() {
-        let mut cmd = Command::new(&tools.ffmpeg);
+        let mut cmd = crate::tools::cmd_async(&tools.ffmpeg);
         cmd.args(["-hide_banner", "-nostdin", "-v", "error", "-i"])
             .arg(file)
             .args(["-f", "null", "-progress", "pipe:1", "-nostats", "-"]);

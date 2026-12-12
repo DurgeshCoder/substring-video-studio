@@ -6,7 +6,6 @@ use crate::media::probe::MediaInfo;
 use crate::tools::Tools;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::process::Command;
 
 pub const THUMB_H: i64 = 72;
 pub const COLS: i64 = 10;
@@ -49,7 +48,7 @@ pub fn make_filmstrip(tools: &Tools, src: &Path, info: &MediaInfo, out: &Path) -
         COLS,
         rows
     );
-    let status = Command::new(&tools.ffmpeg)
+    let status = crate::tools::cmd(&tools.ffmpeg)
         .args(["-v", "error", "-y", "-skip_frame", "nokey", "-i"])
         .arg(src)
         .args(["-vf", &vf, "-frames:v", "1", "-q:v", "5"])
@@ -74,7 +73,7 @@ pub fn make_filmstrip(tools: &Tools, src: &Path, info: &MediaInfo, out: &Path) -
 
 /// Lossless remux to MP4 for preview only; export always reads the original.
 pub fn make_preview_proxy(tools: &Tools, src: &Path, out: &Path) -> AppResult<()> {
-    let o = Command::new(&tools.ffmpeg)
+    let o = crate::tools::cmd(&tools.ffmpeg)
         .args(["-v", "error", "-y", "-i"])
         .arg(src)
         .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-movflags", "+faststart"])

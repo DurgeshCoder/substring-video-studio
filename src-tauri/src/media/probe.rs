@@ -5,7 +5,6 @@ use crate::tools::Tools;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -134,7 +133,7 @@ pub fn parse(json: &Value, size_bytes: u64) -> AppResult<MediaInfo> {
 
 /// Keyframe spacing from the first 30 s (cheap estimate for stream-copy eligibility).
 fn keyframe_interval(tools: &Tools, path: &Path) -> Option<i64> {
-    let out = Command::new(&tools.ffprobe)
+    let out = crate::tools::cmd(&tools.ffprobe)
         .args([
             "-v",
             "error",
@@ -165,7 +164,7 @@ fn keyframe_interval(tools: &Tools, path: &Path) -> Option<i64> {
 
 pub fn probe(tools: &Tools, path: &Path) -> AppResult<MediaInfo> {
     let meta = std::fs::metadata(path).map_err(|e| AppError::NotFound(format!("{}: {e}", path.display())))?;
-    let out = Command::new(&tools.ffprobe)
+    let out = crate::tools::cmd(&tools.ffprobe)
         .args([
             "-v",
             "error",

@@ -12,6 +12,7 @@ import { bytes, cn, errorMessage } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { JOIN_OPTIONS } from "@/features/transitions/TransitionsPanel";
 import { ShortcutList } from "@/features/help/ShortcutsDialog";
+import { isMac } from "@/lib/shortcuts";
 
 type Section = "editing" | "trim" | "pauses" | "export" | "shortcuts" | "tools" | "storage" | "later";
 const SECTIONS: { id: Section; label: string; icon: ReactNode }[] = [
@@ -64,7 +65,7 @@ export function SettingsScreen() {
 
   return (
     <div className="flex h-full flex-col">
-      <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-panel pl-20 pr-3">
+      <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-panel pl-[var(--titlebar-inset)] pr-3">
         <Button variant="ghost" size="sm" onClick={back}><ArrowLeft /> Back</Button>
         <div data-tauri-drag-region className="flex items-center gap-2 text-[13px] font-semibold"><SlidersHorizontal className="size-4 text-accent" /> Settings</div>
         <div data-tauri-drag-region className="flex-1" />
@@ -182,7 +183,7 @@ export function SettingsScreen() {
               </Card>
             )}
             {section === "tools" && (
-              <Card title="FFmpeg" hint="Substring Video Studio uses your installed FFmpeg. Leave the paths empty to detect automatically (Homebrew, /usr/local, PATH).">
+              <Card title="FFmpeg" hint={`Substring Video Studio uses your installed FFmpeg. Leave the paths empty to detect automatically (${isMac ? "Homebrew, /usr/local, PATH" : "PATH, winget, Scoop, Chocolatey, C:\\ffmpeg"}).`}>
                 <div className={cn("flex items-start gap-2 rounded-md border p-3 text-xs", tools?.ok ? "border-keep/40 bg-keep/10" : "border-remove/40 bg-remove/10")}>
                   {tools?.ok ? <CheckCircle2 className="size-4 text-keep" /> : <XCircle className="size-4 text-remove" />}
                   <div className="flex-1 space-y-0.5">
@@ -193,9 +194,9 @@ export function SettingsScreen() {
                   </div>
                   <Button size="sm" variant="ghost" onClick={() => void useApp.getState().refreshTools()}><RefreshCw /> Re-check</Button>
                 </div>
-                <Field label="ffmpeg path (optional)"><Input value={s.tools.ffmpegPath ?? ""} placeholder="/opt/homebrew/bin/ffmpeg" onChange={(e) => patch("tools", { ffmpegPath: e.target.value || null })} /></Field>
-                <Field label="ffprobe path (optional)"><Input value={s.tools.ffprobePath ?? ""} placeholder="/opt/homebrew/bin/ffprobe" onChange={(e) => patch("tools", { ffprobePath: e.target.value || null })} /></Field>
-                <p className="text-[11px] text-faint">Install with Homebrew: <code className="rounded bg-raised px-1">brew install ffmpeg</code></p>
+                <Field label="ffmpeg path (optional)"><Input value={s.tools.ffmpegPath ?? ""} placeholder={isMac ? "/opt/homebrew/bin/ffmpeg" : "C:\\ffmpeg\\bin\\ffmpeg.exe"} onChange={(e) => patch("tools", { ffmpegPath: e.target.value || null })} /></Field>
+                <Field label="ffprobe path (optional)"><Input value={s.tools.ffprobePath ?? ""} placeholder={isMac ? "/opt/homebrew/bin/ffprobe" : "C:\\ffmpeg\\bin\\ffprobe.exe"} onChange={(e) => patch("tools", { ffprobePath: e.target.value || null })} /></Field>
+                <p className="text-[11px] text-faint">Install with {isMac ? "Homebrew" : "winget"}: <code className="rounded bg-raised px-1">{isMac ? "brew install ffmpeg" : "winget install Gyan.FFmpeg"}</code></p>
               </Card>
             )}
             {section === "storage" && (

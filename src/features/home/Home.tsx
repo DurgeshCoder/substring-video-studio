@@ -41,7 +41,7 @@ export function Home() {
 
   return (
     <div className="flex h-full flex-col">
-      <header data-tauri-drag-region className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-panel pl-20 pr-3">
+      <header data-tauri-drag-region className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-panel pl-[var(--titlebar-inset)] pr-3">
         <div data-tauri-drag-region className="flex items-center gap-2 text-[13px] font-semibold">
           <Clapperboard className="size-4 text-accent" /> Substring Video Studio
           <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted">Build 1</span>

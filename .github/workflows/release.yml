@@ -1,0 +1,64 @@
+# Builds Substring Video Studio for macOS (universal: Apple Silicon + Intel) and
+# Windows, and attaches the installers to a DRAFT GitHub Release (publish it by hand).
+# Run it from the Actions tab ("Run workflow") or by pushing a tag like v0.1.0.
+# Based on https://v2.tauri.app/distribute/pipelines/github/
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target universal-apple-darwin
+          - platform: windows-latest
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Test (frontend)
+        run: npm test
+
+      - name: Build and upload
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Substring Video Studio v__VERSION__
+          releaseBody: |
+            Unsigned test build. FFmpeg must be installed separately:
+            - macOS: `brew install ffmpeg` (first launch: right-click the app → Open)
+            - Windows: `winget install Gyan.FFmpeg` (SmartScreen: More info → Run anyway)
+          releaseDraft: true
+          prerelease: true
+          args: ${{ matrix.args }}

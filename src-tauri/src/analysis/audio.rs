@@ -6,7 +6,7 @@ use crate::tools::Tools;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const SAMPLE_RATE: usize = 16_000;
 pub const WINDOW_US: i64 = 50_000;
@@ -75,7 +75,7 @@ impl Accumulator {
 }
 
 pub fn scan(tools: &Tools, path: &Path, audio_index: usize, cancel: &dyn Fn() -> bool) -> AppResult<AudioScan> {
-    let mut child = Command::new(&tools.ffmpeg)
+    let mut child = crate::tools::cmd(&tools.ffmpeg)
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(path)
         .args([
