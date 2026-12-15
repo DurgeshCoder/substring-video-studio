@@ -5,8 +5,8 @@ import { mixAt, upcoming } from "./mix";
 const layout: Layout = {
   totalUs: 19_000_000,
   parts: [
-    { partId: "a", assetId: "A", sourceInUs: 1_000_000, sourceOutUs: 11_000_000, outStartUs: 0, outEndUs: 10_000_000, speed: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
-    { partId: "b", assetId: "B", sourceInUs: 0, sourceOutUs: 10_000_000, outStartUs: 9_000_000, outEndUs: 19_000_000, speed: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
+    { partId: "a", assetId: "A", sourceInUs: 1_000_000, sourceOutUs: 11_000_000, outStartUs: 0, outEndUs: 10_000_000, speed: 1, volume: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
+    { partId: "b", assetId: "B", sourceInUs: 0, sourceOutUs: 10_000_000, outStartUs: 9_000_000, outEndUs: 19_000_000, speed: 1, volume: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
   ],
   joins: [{ kind: "crossfade", requestedUs: 1_000_000, effectiveUs: 1_000_000, clamped: false, outStartUs: 9_000_000, tightenedUs: 0, speechGapUs: null }],
   fadeIn: { videoUs: 1_000_000, audioUs: 500_000 },

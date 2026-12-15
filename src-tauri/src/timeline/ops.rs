@@ -62,6 +62,29 @@ pub enum Op {
     ReorderParts {
         part_ids: Vec<String>,
     },
+    /// Play a whole part faster (1 = normal).
+    SetPartSpeed {
+        part_id: String,
+        speed: f64,
+    },
+    /// Audio gain of a part (0 = mute, 1 = as recorded, 2 = +6 dB).
+    SetPartVolume {
+        part_id: String,
+        volume: f64,
+    },
+    /// Copy a part and put the copy right after it (cut join).
+    DuplicatePart {
+        part_id: String,
+        new_part_id: String,
+    },
+    /// Overlay track names / hidden / locked.
+    SetTracks {
+        tracks: Vec<OverlayTrack>,
+    },
+    /// Remove an empty overlay track; tracks above it move down.
+    RemoveTrack {
+        index: u32,
+    },
     AddOverlay {
         overlay: Overlay,
     },
@@ -100,6 +123,17 @@ impl Op {
             Op::RemoveRange { .. } => "Cut range".into(),
             Op::SpeedRange { speed, .. } => format!("Speed up silent gap {speed}×"),
             Op::ReorderParts { .. } => "Reorder parts".into(),
+            Op::SetPartSpeed { speed, .. } => format!("Part speed {speed}×"),
+            Op::SetPartVolume { volume, .. } => {
+                if *volume == 0.0 {
+                    "Mute part".into()
+                } else {
+                    format!("Part volume {}%", (volume * 100.0).round())
+                }
+            }
+            Op::DuplicatePart { .. } => "Duplicate part".into(),
+            Op::SetTracks { .. } => "Change tracks".into(),
+            Op::RemoveTrack { .. } => "Remove track".into(),
             Op::AddOverlay { overlay } => format!("Add {}", overlay.name),
             Op::UpdateOverlay { overlay } => format!("Edit {}", overlay.name),
             Op::RemoveOverlay { .. } => "Remove overlay".into(),
@@ -152,6 +186,9 @@ fn validate_part(p: &Part) -> AppResult<()> {
     if !(1.0..=MAX_PART_SPEED).contains(&p.speed) {
         return Err(AppError::InvalidRange("Part speed out of range".into()));
     }
+    if !(0.0..=MAX_PART_VOLUME).contains(&p.volume) {
+        return Err(AppError::InvalidRange("Part volume must be 0–200%".into()));
+    }
     if p.source_in_us < 0 || p.source_out_us > p.asset_duration_us || p.source_out_us - p.source_in_us < MIN_PART_US {
         return Err(AppError::InvalidRange(format!(
             "Part range must stay inside the source and be at least {} ms long",
@@ -181,6 +218,9 @@ fn validate_overlay(o: &Overlay) -> AppResult<()> {
     }
     if !(0.0..=1.0).contains(&o.opacity) {
         return Err(AppError::InvalidRange("Opacity must be 0–1".into()));
+    }
+    if o.track as usize >= MAX_TRACKS {
+        return Err(AppError::InvalidRange(format!("At most {MAX_TRACKS} overlay tracks")));
     }
     let span = o.end_us - o.start_us;
     if o.anim_in.duration_us < 0 || o.anim_out.duration_us < 0 || o.anim_in.duration_us + o.anim_out.duration_us > span {
@@ -389,6 +429,60 @@ pub fn apply(t: &Timeline, op: &Op) -> AppResult<Timeline> {
             }
             n.parts = out;
         }
+        Op::SetPartSpeed { part_id, speed } => {
+            let i = part_index(&n, part_id)?;
+            n.parts[i].speed = *speed;
+            validate_part(&n.parts[i])?;
+        }
+        Op::SetPartVolume { part_id, volume } => {
+            let i = part_index(&n, part_id)?;
+            n.parts[i].volume = *volume;
+            validate_part(&n.parts[i])?;
+        }
+        Op::DuplicatePart { part_id, new_part_id } => {
+            let i = part_index(&n, part_id)?;
+            fresh_id(&n, new_part_id)?;
+            let copy = Part {
+                id: new_part_id.clone(),
+                ..n.parts[i].clone()
+            };
+            n.parts.insert(i + 1, copy);
+            n.joins.insert(i, cut());
+        }
+        Op::SetTracks { tracks } => {
+            if tracks.len() > MAX_TRACKS {
+                return Err(AppError::Invalid(format!("At most {MAX_TRACKS} overlay tracks")));
+            }
+            let mut clean = Vec::with_capacity(tracks.len());
+            for tr in tracks {
+                if tr.name.chars().count() > MAX_TRACK_NAME_CHARS {
+                    return Err(AppError::Invalid(format!(
+                        "Track names are limited to {MAX_TRACK_NAME_CHARS} characters"
+                    )));
+                }
+                let name: String = tr.name.chars().filter(|c| !c.is_control()).collect();
+                clean.push(OverlayTrack {
+                    name: name.trim().to_string(),
+                    ..tr.clone()
+                });
+            }
+            n.tracks = clean;
+        }
+        Op::RemoveTrack { index } => {
+            if n.overlays.iter().any(|o| o.track == *index) {
+                return Err(AppError::Invalid("Only an empty track can be removed".into()));
+            }
+            let used = n.overlays.iter().map(|o| o.track as usize + 1).max().unwrap_or(0);
+            if (*index as usize) >= n.tracks.len().max(used) {
+                return Err(AppError::NotFound("Track not found".into()));
+            }
+            for o in n.overlays.iter_mut().filter(|o| o.track > *index) {
+                o.track -= 1;
+            }
+            if (*index as usize) < n.tracks.len() {
+                n.tracks.remove(*index as usize);
+            }
+        }
         Op::AddOverlay { overlay } => {
             validate_overlay(overlay)?;
             if n.overlays.iter().any(|o| o.id == overlay.id) {
@@ -485,6 +579,7 @@ mod tests {
                 source_out_us: 10_000_000,
                 asset_duration_us: 10_000_000,
                 speed: 1.0,
+                volume: 1.0,
             },
             Part {
                 id: "p2".into(),
@@ -493,6 +588,7 @@ mod tests {
                 source_out_us: 8_000_000,
                 asset_duration_us: 8_000_000,
                 speed: 1.0,
+                volume: 1.0,
             },
         ];
         apply(
@@ -506,6 +602,180 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    fn overlay_on(track: u32, id: &str) -> Overlay {
+        Overlay {
+            id: id.into(),
+            kind: OverlayKind::Text,
+            name: "T".into(),
+            track,
+            start_us: 0,
+            end_us: 2_000_000,
+            x: 0.1,
+            y: 0.1,
+            w: 0.3,
+            h: 0.1,
+            opacity: 1.0,
+            anim_in: Anim {
+                kind: AnimKind::Pop,
+                duration_us: 300_000,
+            },
+            anim_out: Anim {
+                kind: AnimKind::SlideRight,
+                duration_us: 200_000,
+            },
+            style: serde_json::json!({}),
+            text: Some("x".into()),
+            image_path: None,
+            raster_path: None,
+        }
+    }
+
+    #[test]
+    fn part_speed_and_volume_are_validated_and_undoable() {
+        let t = base();
+        let sped = apply(
+            &t,
+            &Op::SetPartSpeed {
+                part_id: "p1".into(),
+                speed: 2.0,
+            },
+        )
+        .unwrap();
+        assert_eq!(sped.parts[0].speed, 2.0);
+        assert_eq!(sped.parts[0].output_us(), 5_000_000);
+        assert!(
+            apply(
+                &t,
+                &Op::SetPartSpeed {
+                    part_id: "p1".into(),
+                    speed: 0.5
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            apply(
+                &t,
+                &Op::SetPartSpeed {
+                    part_id: "p1".into(),
+                    speed: 9.0
+                }
+            )
+            .is_err()
+        );
+        let muted = apply(
+            &t,
+            &Op::SetPartVolume {
+                part_id: "p2".into(),
+                volume: 0.0,
+            },
+        )
+        .unwrap();
+        assert_eq!(muted.parts[1].volume, 0.0);
+        assert!(
+            apply(
+                &t,
+                &Op::SetPartVolume {
+                    part_id: "p2".into(),
+                    volume: 2.5
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            apply(
+                &t,
+                &Op::SetPartVolume {
+                    part_id: "p2".into(),
+                    volume: -0.1
+                }
+            )
+            .is_err()
+        );
+        // Source of truth unchanged: the original timeline is untouched.
+        assert_eq!(t.parts[0].speed, 1.0);
+    }
+
+    #[test]
+    fn duplicate_part_inserts_copy_after_with_cut() {
+        let t = base();
+        let d = apply(
+            &t,
+            &Op::DuplicatePart {
+                part_id: "p1".into(),
+                new_part_id: "p1b".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(d.parts.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["p1", "p1b", "p2"]);
+        assert_eq!(d.parts[1].source_in_us, d.parts[0].source_in_us);
+        assert_eq!(d.joins.len(), 2);
+        assert_eq!(d.joins[0].kind, JoinKind::Cut);
+        assert_eq!(d.joins[1].kind, JoinKind::Crossfade);
+        assert!(
+            apply(
+                &t,
+                &Op::DuplicatePart {
+                    part_id: "p1".into(),
+                    new_part_id: "p2".into()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn tracks_can_be_named_and_only_empty_ones_removed() {
+        let mut t = base();
+        t = apply(
+            &t,
+            &Op::AddOverlay {
+                overlay: overlay_on(0, "o0"),
+            },
+        )
+        .unwrap();
+        t = apply(
+            &t,
+            &Op::AddOverlay {
+                overlay: overlay_on(2, "o2"),
+            },
+        )
+        .unwrap();
+        let tracks = vec![
+            OverlayTrack {
+                name: " Titles\u{7} ".into(),
+                hidden: false,
+                locked: true,
+            },
+            OverlayTrack::default(),
+            OverlayTrack {
+                name: "Logos".into(),
+                hidden: true,
+                locked: false,
+            },
+        ];
+        t = apply(&t, &Op::SetTracks { tracks }).unwrap();
+        assert_eq!(t.tracks[0].name, "Titles");
+        assert!(t.tracks[2].hidden);
+        assert!(apply(&t, &Op::RemoveTrack { index: 0 }).is_err(), "track 0 has an overlay");
+        let r = apply(&t, &Op::RemoveTrack { index: 1 }).unwrap();
+        assert_eq!(r.tracks.len(), 2);
+        assert_eq!(r.tracks[1].name, "Logos");
+        assert_eq!(r.overlays.iter().find(|o| o.id == "o2").unwrap().track, 1);
+        assert!(apply(&t, &Op::RemoveTrack { index: 7 }).is_err());
+        let too_many = vec![OverlayTrack::default(); MAX_TRACKS + 1];
+        assert!(apply(&t, &Op::SetTracks { tracks: too_many }).is_err());
+        assert!(
+            apply(
+                &t,
+                &Op::AddOverlay {
+                    overlay: overlay_on(MAX_TRACKS as u32, "ox")
+                }
+            )
+            .is_err()
+        );
     }
 
     #[test]

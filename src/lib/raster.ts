@@ -91,7 +91,9 @@ export async function rasterizeText(o: Overlay, frameW: number, frameH: number):
   }
   const measure = document.createElement("canvas").getContext("2d")!;
   measure.font = font;
-  const lines = wrap(measure, o.text ?? "", Math.max(10, w - pad * 2));
+  const text = st.uppercase ? (o.text ?? "").toUpperCase() : o.text ?? "";
+  const accentPad = (st.bgOpacity > 0 ? st.accentWidth ?? 0 : 0) * scale;
+  const lines = wrap(measure, text, Math.max(10, w - pad * 2 - accentPad));
   const lineH = fontPx * st.lineHeight;
   const contentH = lines.length * lineH + pad * 2;
   const h = Math.max(2, Math.round(Math.max(o.h * frameH, contentH)));
@@ -100,15 +102,37 @@ export async function rasterizeText(o: Overlay, frameW: number, frameH: number):
   c.width = w;
   c.height = h;
   const ctx = c.getContext("2d")!;
+  const radius = st.bgRadius * scale;
   if (st.bgOpacity > 0) {
-    ctx.fillStyle = hexA(st.bgColor, st.bgOpacity);
-    roundRect(ctx, 0, 0, w, h, st.bgRadius * scale);
+    if (st.bgColor2) {
+      const g = ctx.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0, hexA(st.bgColor, st.bgOpacity));
+      g.addColorStop(1, hexA(st.bgColor2, st.bgOpacity));
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = hexA(st.bgColor, st.bgOpacity);
+    roundRect(ctx, 0, 0, w, h, radius);
     ctx.fill();
+    if ((st.accentWidth ?? 0) > 0) {
+      // Accent bar clipped to the rounded box.
+      ctx.save();
+      roundRect(ctx, 0, 0, w, h, radius);
+      ctx.clip();
+      ctx.fillStyle = st.accentColor ?? "#22d3ee";
+      ctx.fillRect(0, 0, (st.accentWidth ?? 0) * scale, h);
+      ctx.restore();
+    }
+    if ((st.borderWidth ?? 0) > 0) {
+      const bw = (st.borderWidth ?? 0) * scale;
+      ctx.lineWidth = bw;
+      ctx.strokeStyle = st.borderColor ?? "rgba(255,255,255,0.35)";
+      roundRect(ctx, bw / 2, bw / 2, w - bw, h - bw, Math.max(0, radius - bw / 2));
+      ctx.stroke();
+    }
   }
   ctx.font = font;
   ctx.textBaseline = "middle";
   ctx.textAlign = st.align;
-  const x = st.align === "left" ? pad : st.align === "right" ? w - pad : w / 2;
+  const x = st.align === "left" ? pad + accentPad : st.align === "right" ? w - pad : (w + accentPad) / 2;
   const top = (h - lines.length * lineH) / 2;
   lines.forEach((ln, i) => {
     const y = top + lineH * (i + 0.5);

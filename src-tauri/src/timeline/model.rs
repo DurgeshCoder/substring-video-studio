@@ -33,7 +33,24 @@ pub struct Timeline {
     /// anchored to source time so they follow every trim and cut.
     #[serde(default)]
     pub chapter_marks: Vec<ChapterMark>,
+    /// Overlay track settings by track index (name, hidden, locked). The
+    /// timeline shows max(tracks.len(), highest used track + 1) tracks.
+    #[serde(default)]
+    pub tracks: Vec<OverlayTrack>,
 }
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverlayTrack {
+    pub name: String,
+    /// Hidden tracks are left out of preview and export.
+    pub hidden: bool,
+    /// Locked tracks cannot be edited on the timeline.
+    pub locked: bool,
+}
+
+pub const MAX_TRACKS: usize = 12;
+pub const MAX_TRACK_NAME_CHARS: usize = 40;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +86,9 @@ pub struct Part {
     /// approved silent gaps, which become their own part.
     #[serde(default = "one")]
     pub speed: f64,
+    /// Audio gain of this part (1 = as recorded, 0 = muted, up to 2 = +6 dB).
+    #[serde(default = "one")]
+    pub volume: f64,
 }
 
 fn one() -> f64 {
@@ -76,6 +96,7 @@ fn one() -> f64 {
 }
 
 pub const MAX_PART_SPEED: f64 = 8.0;
+pub const MAX_PART_VOLUME: f64 = 2.0;
 
 impl Part {
     /// Source length kept.
@@ -135,6 +156,12 @@ pub enum AnimKind {
     Zoom,
     /// Blurred → sharp (in) / sharp → blurred (out) with fade.
     Blur,
+    /// Springy scale 50% → overshoot → 100% (in) / 100% → 50% (out) with fade.
+    Pop,
+    /// Slide in from above (in) / out downwards (out), 5% of the frame.
+    SlideDown,
+    /// Slide in from the left (in) / out to the right (out), 5% of the frame.
+    SlideRight,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

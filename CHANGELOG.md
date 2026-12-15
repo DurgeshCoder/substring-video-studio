@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased (2026-12-15)
+### Added — editing
+- Right-click a part on the timeline: split here, split at playhead, duplicate, move earlier/later, speed (1×–4×), mute or volume (50–200 %), delete. The same controls are in Properties → Clip; ⌘D duplicates the selected part.
+- Overlay tracks: "Add track", rename (double-click), hide (also left out of the export), lock, and remove an empty track. Up to 12 tracks.
+- Six modern animated overlay templates (gradient lower third, glass title, topic pill, code tip, warning note, subscribe badge) and three new animations: Pop, Slide ↓, Slide →. Text overlays can have a gradient background, an accent bar and a border.
+- Smoother splitting: the blade tool shows where the cut lands (frame timecode), splits land on frame starts, and the fade handles update live while dragged.
+
 ### Changed
 - Renamed to **AI Video Studio** with the new logo: app icon (macOS, Windows), window title, home screen and browser tab. Bundle identifier `com.lcwd.studio` is unchanged, so existing projects, settings and saved AI keys stay where they are.
 

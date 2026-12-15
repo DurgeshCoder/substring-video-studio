@@ -441,6 +441,7 @@ mod tests {
                     source_out_us: *b,
                     asset_duration_us: 60_000_000,
                     speed: 1.0,
+                    volume: 1.0,
                 })
                 .collect(),
             joins: vec![

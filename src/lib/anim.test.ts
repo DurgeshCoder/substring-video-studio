@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overlayFrame, easeOutCubic } from "./anim";
+import { overlayFrame, easeOutCubic, easeOutBack, POP_FROM } from "./anim";
 import { timecode, parseTimecode, duration } from "./utils";
 import type { Overlay } from "@/ipc/types";
 
@@ -50,5 +50,15 @@ describe("time formatting", () => {
     expect(parseTimecode("abc")).toBeNull();
     expect(duration(1_399_100_000)).toBe("23:19");
   });
+  it("pops from 50% with an overshoot and slides down/right (mirrors compile.rs)", () => {
+    const p: Overlay = { ...base, animIn: { kind: "pop", durationUs: 500_000 }, animOut: { kind: "slideDown", durationUs: 500_000 } };
+    expect(overlayFrame(p, 2_000_000, 1920, 1080).scale).toBeCloseTo(POP_FROM);
+    const peak = Math.max(...[0.6, 0.7, 0.8, 0.9].map((q) => overlayFrame(p, 2_000_000 + q * 500_000, 1920, 1080).scale));
+    expect(peak).toBeGreaterThan(1.02);
+    expect(overlayFrame(p, 2_500_000, 1920, 1080).scale).toBeCloseTo(1);
+    expect(easeOutBack(1)).toBeCloseTo(1);
+    expect(overlayFrame(p, 6_000_000, 1920, 1080).dy).toBe(54);
+    const r: Overlay = { ...base, animIn: { kind: "slideRight", durationUs: 500_000 } };
+    expect(overlayFrame(r, 2_000_000, 1920, 1080).dx).toBe(-96);
+  });
 });
-

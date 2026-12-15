@@ -1,8 +1,9 @@
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Copy, FolderSearch, RefreshCw, Scissors, Share, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ArrowLeft, ArrowRight, Copy, FolderSearch, RefreshCw, Scissors, Share, Trash2, Volume2, VolumeX } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Field, Row, SectionTitle, Segmented } from "@/components/ui/controls";
+import { Field, Row, SectionTitle, Segmented, Select, Slider } from "@/components/ui/controls";
 import { CommitSlider } from "@/components/CommitSlider";
 import { api } from "@/ipc/api";
 import { duration, errorMessage, uid } from "@/lib/utils";
@@ -11,7 +12,7 @@ import { useEditor, useFps, useFrameSize } from "@/stores/editor";
 import { JOIN_OPTIONS } from "@/features/transitions/TransitionsPanel";
 import { SuggestionCard } from "@/features/review/ReviewPanel";
 import { addOverlay, removeOverlay } from "@/features/overlays/commit";
-import { deleteSelection } from "@/features/timeline/actions";
+import { deleteSelection, duplicatePart, movePart, setPartSpeed, setPartVolume } from "@/features/timeline/actions";
 import { TimeInput } from "./TimeInput";
 import { OverlayInspector } from "./OverlayInspector";
 import { ResizeHandleClass, usePanelWidth } from "@/hooks/usePanelWidth";
@@ -59,6 +60,7 @@ function PartInspector({ partId }: { partId: string }) {
         </div>
         <div className="mt-2 text-[11px] text-muted">Kept {duration(part.sourceOutUs - part.sourceInUs, true)} of {duration(part.assetDurationUs, true)}</div>
       </section>
+      <PartClipControls partId={part.id} speed={part.speed} volume={part.volume} index={idx} count={snap?.timeline.parts.length ?? 0} />
       {sugg.length > 0 && (
         <section>
           <SectionTitle>Suggestions</SectionTitle>
@@ -195,5 +197,33 @@ export function Inspector() {
       {(!selection || (selection.type === "overlay" && !overlay)) && <ProjectInspector />}
       </div>
     </aside>
+  );
+}
+
+const SPEED_OPTS = [1, 1.25, 1.5, 2, 3, 4].map((v) => ({ value: String(v), label: v === 1 ? "Normal (1×)" : `${v}× faster` }));
+
+/** Speed, audio volume / mute, duplicate and reorder for one part. */
+function PartClipControls({ partId, speed, volume, index, count }: { partId: string; speed: number; volume: number; index: number; count: number }) {
+  const [vol, setVol] = useState<number | null>(null);
+  const shown = vol ?? Math.round(volume * 100);
+  return (
+    <section>
+      <SectionTitle>Clip</SectionTitle>
+      <Field label="Speed">
+        <Select value={SPEED_OPTS.some((o) => o.value === String(speed)) ? String(speed) : "1"} options={SPEED_OPTS} onChange={(v) => void setPartSpeed(partId, Number(v))} />
+      </Field>
+      <Field label={volume === 0 ? "Audio · muted" : `Audio volume · ${shown}%`}>
+        <div className="flex items-center gap-2">
+          <Button size="icon-sm" variant="ghost" aria-label={volume === 0 ? "Unmute" : "Mute"} onClick={() => void setPartVolume(partId, volume === 0 ? 1 : 0)}>{volume === 0 ? <VolumeX /> : <Volume2 />}</Button>
+          <Slider value={shown} min={0} max={200} step={5} onChange={setVol} onCommit={(v) => { setVol(null); void setPartVolume(partId, v / 100); }} />
+        </div>
+      </Field>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        <Button size="sm" variant="ghost" onClick={() => void duplicatePart(partId)}><Copy /> Duplicate</Button>
+        <Button size="sm" variant="ghost" disabled={index <= 0} onClick={() => void movePart(partId, -1)}><ArrowLeft /> Earlier</Button>
+        <Button size="sm" variant="ghost" disabled={index >= count - 1} onClick={() => void movePart(partId, 1)}><ArrowRight /> Later</Button>
+      </div>
+      <p className="mt-2 text-[11px] text-faint">Preview plays volume above 100% at 100%; the export applies the full level.</p>
+    </section>
   );
 }

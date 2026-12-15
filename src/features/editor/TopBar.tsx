@@ -55,7 +55,7 @@ function Menus() {
         <MenuItem k="copy" disabled={!overlaySel} onSelect={run("copy")}>Copy</MenuItem>
         <MenuItem k="cut" disabled={!overlaySel} onSelect={run("cut")}>Cut</MenuItem>
         <MenuItem k="paste" disabled={!clipboard} onSelect={run("paste")}>Paste at playhead</MenuItem>
-        <MenuItem icon={<Copy />} k="duplicate" disabled={!overlaySel} onSelect={run("duplicate")}>Duplicate</MenuItem>
+        <MenuItem icon={<Copy />} k="duplicate" disabled={!overlaySel && selection?.type !== "part"} onSelect={run("duplicate")}>Duplicate</MenuItem>
         <MenuItem k="addAnnotation" disabled={!hasParts} onSelect={run("addAnnotation")}>Add text callout at playhead</MenuItem>
         <MenuItem k="addTransition" disabled={(snapshot?.layout.joins.length ?? 0) === 0} onSelect={run("addTransition")}>Add transition at nearest join</MenuItem>
         <MenuSeparator />

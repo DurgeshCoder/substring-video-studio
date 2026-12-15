@@ -30,7 +30,7 @@ function layout(): Layout {
   let t = 0;
   const parts = assets.map((a, i) => {
     const sin = 3 * S, sout = a.durationUs - 4 * S, len = sout - sin;
-    const p = { partId: `p${i}`, assetId: a.id, sourceInUs: sin, sourceOutUs: sout, outStartUs: t, outEndUs: t + len, speed: 1, audioLeadFadeUs: 8000, audioTailFadeUs: 8000 };
+    const p = { partId: `p${i}`, assetId: a.id, sourceInUs: sin, sourceOutUs: sout, outStartUs: t, outEndUs: t + len, speed: 1, volume: 1, audioLeadFadeUs: 8000, audioTailFadeUs: 8000 };
     t += len;
     return p;
   });
@@ -45,13 +45,13 @@ const l = layout();
 const snapshot: Snapshot = {
   projectId: "P1", seq: 4, label: "Approve 3 safe trim(s)", canUndo: true, canRedo: false, layout: l,
   timeline: {
-    parts: l.parts.map((p) => ({ id: p.partId, assetId: p.assetId, sourceInUs: p.sourceInUs, sourceOutUs: p.sourceOutUs, assetDurationUs: assets.find((a) => a.id === p.assetId)!.durationUs, speed: 1 })),
+    parts: l.parts.map((p) => ({ id: p.partId, assetId: p.assetId, sourceInUs: p.sourceInUs, sourceOutUs: p.sourceOutUs, assetDurationUs: assets.find((a) => a.id === p.assetId)!.durationUs, speed: 1, volume: 1 })),
     joins: l.joins.map(() => ({ kind: "crossfade" as const, durationUs: 500_000 })), fadeInUs: 1_000_000, fadeOutUs: 1_500_000,
     overlays: [{
       id: "o1", kind: "text", name: "Title", track: 0, startUs: 2 * S, endUs: 8 * S, x: 0.1, y: 0.75, w: 0.8, h: 0.12, opacity: 1,
       animIn: { kind: "fade", durationUs: 400_000 }, animOut: { kind: "fade", durationUs: 400_000 }, style: {}, text: "Spring Beans — Lecture 13", imagePath: null, rasterPath: null,
     }],
-    joinPauseUs: 700_000, chapterTitles: {}, chapterMarks: [],
+    joinPauseUs: 700_000, chapterTitles: {}, chapterMarks: [], tracks: [{ name: "Titles", hidden: false, locked: false }],
   },
 };
 

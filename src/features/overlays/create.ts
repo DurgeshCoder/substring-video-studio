@@ -4,7 +4,7 @@ import { api, fileSrc } from "@/ipc/api";
 import type { Overlay } from "@/ipc/types";
 import type { DragPayload } from "@/lib/dnd";
 import { imageAspect } from "@/lib/raster";
-import { TEXT_TEMPLATES, imageOverlay, textOverlayFromTemplate } from "@/lib/templates";
+import { ALL_TEMPLATES, imageOverlay, textOverlayFromTemplate } from "@/lib/templates";
 import { clamp, errorMessage, uid } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useEditor } from "@/stores/editor";
@@ -30,7 +30,7 @@ export async function createFromPayload(p: DragPayload, startUs: number, opts: {
   let o: Overlay;
   try {
     if (p.kind === "textTemplate") {
-      const t = TEXT_TEMPLATES.find((x) => x.id === p.templateId);
+      const t = ALL_TEMPLATES.find((x) => x.id === p.templateId);
       if (!t) return;
       o = textOverlayFromTemplate(t, uid(), start, 0, useApp.getState().settings?.editing.defaultFont);
     } else {

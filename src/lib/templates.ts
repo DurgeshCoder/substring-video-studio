@@ -57,6 +57,49 @@ export const TEXT_TEMPLATES: TextTemplate[] = [
   },
 ];
 
+/** Modern animated templates: gradients, accent bars, glass and pop/slide motion. */
+export const MODERN_TEMPLATES: TextTemplate[] = [
+  {
+    id: "gradient-lower-third", name: "Gradient lower third", description: "Name strip with accent bar", text: "Your Name · Spring Boot",
+    box: { x: 0.04, y: 0.79, w: 0.4, h: 0.1 }, durationUs: 5_000_000,
+    style: { fontSize: 42, fontWeight: 700, align: "left", bgOpacity: 0.95, bgColor: "#6d28d9", bgColor2: "#2563eb", bgRadius: 14, padding: 22, shadow: false, accentWidth: 10, accentColor: "#22d3ee" },
+    animIn: anim("slideRight", 350), animOut: anim("slideLeft", 250),
+  },
+  {
+    id: "glass-title", name: "Glass title", description: "Frosted card, springy pop", text: "Bean Scopes Explained",
+    box: { x: 0.18, y: 0.38, w: 0.64, h: 0.18 }, durationUs: 4_000_000,
+    style: { fontSize: 84, fontWeight: 800, bgOpacity: 0.18, bgColor: "#ffffff", bgRadius: 28, padding: 30, shadow: true, borderWidth: 2, borderColor: "#ffffff" },
+    animIn: anim("pop", 450), animOut: anim("zoom", 250),
+  },
+  {
+    id: "topic-pill", name: "Topic pill", description: "Rounded gradient tag", text: "NEW TOPIC",
+    box: { x: 0.04, y: 0.05, w: 0.2, h: 0.07 }, durationUs: 3_500_000,
+    style: { fontSize: 30, fontWeight: 800, bgOpacity: 1, bgColor: "#f43f5e", bgColor2: "#f97316", bgRadius: 60, padding: 14, shadow: false, uppercase: true },
+    animIn: anim("pop", 400), animOut: fade(200),
+  },
+  {
+    id: "code-tip", name: "Code tip", description: "Dark note with green bar", text: "Tip: @Scope(\"prototype\") creates a new bean each time",
+    box: { x: 0.52, y: 0.06, w: 0.44, h: 0.1 }, durationUs: 5_000_000,
+    style: { fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Monaco, monospace", fontSize: 32, fontWeight: 600, align: "left", bgOpacity: 0.92, bgColor: "#0f172a", bgRadius: 12, padding: 20, shadow: false, accentWidth: 8, accentColor: "#22c55e", color: "#e2e8f0" },
+    animIn: anim("slideDown", 300), animOut: fade(200),
+  },
+  {
+    id: "warning-note", name: "Warning note", description: "Amber bar, slides in", text: "Common mistake: forgetting @Component",
+    box: { x: 0.28, y: 0.82, w: 0.44, h: 0.09 }, durationUs: 5_000_000,
+    style: { fontSize: 36, fontWeight: 700, align: "left", bgOpacity: 0.92, bgColor: "#1f2937", bgRadius: 12, padding: 18, shadow: false, accentWidth: 10, accentColor: "#f59e0b" },
+    animIn: anim("slideUp", 300), animOut: fade(200),
+  },
+  {
+    id: "subscribe", name: "Subscribe badge", description: "Red pill, pops in", text: "🔔 Subscribe for more",
+    box: { x: 0.74, y: 0.84, w: 0.22, h: 0.08 }, durationUs: 4_000_000,
+    style: { fontSize: 34, fontWeight: 800, bgOpacity: 1, bgColor: "#dc2626", bgColor2: "#b91c1c", bgRadius: 60, padding: 16, shadow: false },
+    animIn: anim("pop", 450), animOut: anim("pop", 250),
+  },
+];
+
+/** Every text template (classic + modern), for lookups by id. */
+export const ALL_TEMPLATES: TextTemplate[] = [...MODERN_TEMPLATES, ...TEXT_TEMPLATES];
+
 export function textOverlayFromTemplate(t: TextTemplate, id: string, startUs: number, track: number, defaultFont?: string): Overlay {
   return {
     id, kind: "text", name: t.name, track, startUs, endUs: startUs + t.durationUs,

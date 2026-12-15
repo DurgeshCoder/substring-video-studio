@@ -23,7 +23,10 @@ export const ANIM_OPTIONS: Option<AnimKind>[] = [
   { value: "fade", label: "Fade" },
   { value: "slideUp", label: "Slide ↑" },
   { value: "slideLeft", label: "Slide ←" },
+  { value: "slideDown", label: "Slide ↓" },
+  { value: "slideRight", label: "Slide →" },
   { value: "zoom", label: "Zoom" },
+  { value: "pop", label: "Pop" },
   { value: "blur", label: "Blur" },
 ];
 

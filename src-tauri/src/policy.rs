@@ -90,10 +90,12 @@ mod tests {
             source_out_us: 20_000_000,
             asset_duration_us: 20_000_000,
             speed: 2.0,
+            volume: 1.0,
         };
         let p1 = Part {
             id: "p1".into(),
             speed: 1.0,
+            volume: 1.0,
             source_in_us: 0,
             source_out_us: 5_000_000,
             ..p2.clone()
@@ -102,6 +104,7 @@ mod tests {
             id: "p3".into(),
             asset_id: "b".into(),
             speed: 1.0,
+            volume: 1.0,
             source_in_us: 0,
             source_out_us: 8_000_000,
             asset_duration_us: 8_000_000,

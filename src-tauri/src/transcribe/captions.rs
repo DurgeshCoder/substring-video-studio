@@ -229,6 +229,7 @@ mod tests {
             source_out_us: o,
             asset_duration_us: 100_000_000,
             speed: 1.0,
+            volume: 1.0,
         }
     }
 

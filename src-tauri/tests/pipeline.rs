@@ -77,6 +77,7 @@ fn build_timeline(items: &[(String, &probe::MediaInfo, &edge::EdgeAnalysis)], jo
             source_out_us: info.duration_us,
             asset_duration_us: info.duration_us,
             speed: 1.0,
+            volume: 1.0,
         })
         .collect();
     let mut t = timeline::apply(

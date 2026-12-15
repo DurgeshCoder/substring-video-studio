@@ -11,7 +11,7 @@ import { uid } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useEditor } from "@/stores/editor";
 import { addOverlay, freeTrack, removeOverlay } from "@/features/overlays/commit";
-import { deleteSelection, splitAtPlayhead } from "@/features/timeline/actions";
+import { deleteSelection, duplicatePart, splitAtPlayhead } from "@/features/timeline/actions";
 import { jumpBoundary } from "@/features/player/Transport";
 import { pickAndImport } from "@/features/media/MediaPanel";
 import { UI_ZOOM_STEP, asTheme, resolvedTheme } from "@/lib/appearance";
@@ -137,6 +137,7 @@ export function runCommand(id: ShortcutId): boolean {
     }
     case "paste": void pasteOverlayAt(s.playheadUs); return true;
     case "duplicate": {
+      if (s.selection?.type === "part") { void duplicatePart(s.selection.id); return true; }
       const o = selectedOverlay();
       if (!o) return false;
       s.setClipboard(o);

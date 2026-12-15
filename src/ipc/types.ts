@@ -1,10 +1,10 @@
 // Mirrors the Rust serde types (camelCase). Keep in sync with src-tauri/src.
 
 export type JoinKind = "crossfade" | "dip" | "zoom" | "blur" | "cut";
-export type AnimKind = "none" | "fade" | "slideUp" | "slideLeft" | "zoom" | "blur";
+export type AnimKind = "none" | "fade" | "slideUp" | "slideLeft" | "slideDown" | "slideRight" | "zoom" | "pop" | "blur";
 export type OverlayKind = "text" | "image";
 
-export interface Part { id: string; assetId: string; sourceInUs: number; sourceOutUs: number; assetDurationUs: number; speed: number }
+export interface Part { id: string; assetId: string; sourceInUs: number; sourceOutUs: number; assetDurationUs: number; speed: number; volume: number }
 export interface Join { kind: JoinKind; durationUs: number }
 export interface Anim { kind: AnimKind; durationUs: number }
 
@@ -23,6 +23,15 @@ export interface TextStyle {
   outlineWidth: number;
   italic: boolean;
   lineHeight: number;
+  /** Optional second background colour: left → right gradient (modern templates). */
+  bgColor2?: string;
+  /** Optional accent bar on the left edge of the background, px at 1080p (0 = none). */
+  accentWidth?: number;
+  accentColor?: string;
+  /** Optional thin border around the background, px at 1080p. */
+  borderWidth?: number;
+  borderColor?: string;
+  uppercase?: boolean;
 }
 export interface ImageStyle { radius: number; borderColor: string; borderWidth: number; fit: "contain" | "cover" }
 
@@ -43,14 +52,16 @@ export interface Overlay {
   rasterPath: string | null;
 }
 
-export interface Timeline { parts: Part[]; joins: Join[]; fadeInUs: number; fadeOutUs: number; overlays: Overlay[]; joinPauseUs: number; chapterTitles: Record<string, string>; chapterMarks: ChapterMark[] }
+export interface Timeline { parts: Part[]; joins: Join[]; fadeInUs: number; fadeOutUs: number; overlays: Overlay[]; joinPauseUs: number; chapterTitles: Record<string, string>; chapterMarks: ChapterMark[]; tracks: OverlayTrack[] }
+/** Overlay track settings by index (backend timeline/model.rs). */
+export interface OverlayTrack { name: string; hidden: boolean; locked: boolean }
 export interface ChapterMark { id: string; assetId: string; sourceUs: number; title: string }
 
 /** Chapters on the edited timeline (backend timeline/chapters.rs). */
 export interface Chapter { key: string; startUs: number; endUs: number; title: string; origin: "part" | "recording" | "topic"; renamed: boolean }
 export interface ChapterView { chapters: Chapter[]; youtubeOk: boolean; notes: string[]; youtubeText: string; totalUs: number }
 
-export interface PartLayout { partId: string; assetId: string; sourceInUs: number; sourceOutUs: number; outStartUs: number; outEndUs: number; speed: number; audioLeadFadeUs: number; audioTailFadeUs: number }
+export interface PartLayout { partId: string; assetId: string; sourceInUs: number; sourceOutUs: number; outStartUs: number; outEndUs: number; speed: number; volume: number; audioLeadFadeUs: number; audioTailFadeUs: number }
 export interface JoinLayout { kind: JoinKind; requestedUs: number; effectiveUs: number; clamped: boolean; outStartUs: number; tightenedUs: number; speechGapUs: number | null }
 export interface FadeLayout { videoUs: number; audioUs: number }
 export interface Layout { totalUs: number; parts: PartLayout[]; joins: JoinLayout[]; fadeIn: FadeLayout; fadeOut: FadeLayout }
@@ -160,6 +171,11 @@ export type Op =
   | { type: "removeRange"; partId: string; startUs: number; endUs: number; newPartId: string }
   | { type: "speedRange"; partId: string; startUs: number; endUs: number; speed: number; midPartId: string; rightPartId: string }
   | { type: "reorderParts"; partIds: string[] }
+  | { type: "setPartSpeed"; partId: string; speed: number }
+  | { type: "setPartVolume"; partId: string; volume: number }
+  | { type: "duplicatePart"; partId: string; newPartId: string }
+  | { type: "setTracks"; tracks: OverlayTrack[] }
+  | { type: "removeTrack"; index: number }
   | { type: "setChapterTitle"; key: string; title: string }
   | { type: "setChapterMarks"; marks: ChapterMark[] }
   | { type: "addOverlay"; overlay: Overlay }

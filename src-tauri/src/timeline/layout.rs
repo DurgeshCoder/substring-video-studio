@@ -17,6 +17,8 @@ pub struct PartLayout {
     pub out_end_us: Us,
     /// Playback speed (output time × speed = source time).
     pub speed: f64,
+    /// Audio gain (0 = muted, 1 = as recorded, up to 2).
+    pub volume: f64,
     /// Join smoothing: fade the non-speech lead-in up over this long from the part start (0 = none).
     pub audio_lead_fade_us: Us,
     /// Join smoothing: fade the non-speech tail down over this long before the part end (0 = none).
@@ -209,6 +211,7 @@ pub fn compute(t: &Timeline, speech: &HashMap<String, SpeechBounds>) -> Layout {
             out_start_us: start,
             out_end_us: cursor,
             speed: ef.speed,
+            volume: p.volume,
             audio_lead_fade_us: if i > 0 { fade(ef.lead(), AUDIO_GUARD_LEAD_US) } else { 0 },
             audio_tail_fade_us: if i + 1 < n { fade(ef.tail(), AUDIO_GUARD_TAIL_US) } else { 0 },
         });
@@ -274,6 +277,7 @@ mod tests {
             source_out_us: o,
             asset_duration_us: d,
             speed: 1.0,
+            volume: 1.0,
         }
     }
     fn tl(parts: Vec<Part>, kind: JoinKind, dur: Us) -> Timeline {

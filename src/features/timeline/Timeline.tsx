@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Magnet, MousePointer2, Scissors, Trash2, ZoomIn, ZoomOut, Maximize2, Type, Film, AudioLines } from "lucide-react";
+import { Magnet, MousePointer2, Plus, Scissors, Trash2, ZoomIn, ZoomOut, Maximize2, Type, Film, AudioLines } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/controls";
 import { Tip } from "@/components/ui/tooltip";
@@ -12,6 +12,28 @@ import { VideoTrack } from "./VideoTrack";
 import { AudioTrack } from "./AudioTrack";
 import { OverlayTracks } from "./OverlayTracks";
 import { splitAtPlayhead, deleteSelection } from "./actions";
+import { TimelineContextMenu } from "./ContextMenu";
+import { MAX_TRACKS, addTrack, isLocked, trackCount } from "./tracks";
+import { toast } from "sonner";
+
+const ADD_ROW_H = 22;
+
+/** Slim row above the overlay tracks: add a track. */
+function AddTrackRow({ count }: { count: number }) {
+  return (
+    <div className="flex border-b border-border/70" style={{ height: ADD_ROW_H }}>
+      <div className="sticky left-0 z-20 flex shrink-0 items-center border-r border-border bg-panel px-1.5" style={{ width: LABEL_W }}>
+        <Tip content={count >= MAX_TRACKS ? `At most ${MAX_TRACKS} tracks` : "Add an overlay track"}>
+          <button onClick={() => void addTrack()} disabled={count >= MAX_TRACKS}
+            className="flex h-[18px] items-center gap-1 rounded px-1.5 text-[10px] font-medium text-muted hover:bg-hover hover:text-fg disabled:opacity-40">
+            <Plus className="size-3" /> Add track
+          </button>
+        </Tip>
+      </div>
+      <div className="flex-1" />
+    </div>
+  );
+}
 
 export interface Viewport { left: number; width: number }
 
@@ -102,8 +124,8 @@ export function Timeline() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState<Viewport>({ left: 0, width: 1200 });
   const totalUs = snap?.layout.totalUs ?? 0;
-  const overlayTracks = Math.min(6, Math.max(1, ...(snap?.timeline.overlays.map((o) => o.track + 2) ?? [1])));
-  const contentH = RULER_H + overlayTracks * OVERLAY_ROW_H + VIDEO_ROW_H + AUDIO_ROW_H + 8;
+  const overlayTracks = trackCount(snap?.timeline);
+  const contentH = RULER_H + ADD_ROW_H + overlayTracks * OVERLAY_ROW_H + VIDEO_ROW_H + AUDIO_ROW_H + 8;
 
   const measure = useCallback(() => {
     const el = scrollRef.current;
@@ -163,6 +185,10 @@ export function Timeline() {
     const r = sc.getBoundingClientRect();
     const us = ((sc.scrollLeft + cx - r.left - LABEL_W) / useEditor.getState().pxPerSec) * 1e6;
     const track = el.dataset.track ? Number(el.dataset.track) : undefined;
+    if (track !== undefined && isLocked(useEditor.getState().snapshot?.timeline, track)) {
+      toast.warning("That track is locked. Unlock it to add overlays.");
+      return;
+    }
     void createFromPayload(p, us, { track });
   }), []);
 
@@ -197,10 +223,12 @@ export function Timeline() {
             <div className="sticky left-0 z-10 shrink-0 border-b border-r border-border bg-panel" style={{ width: LABEL_W }} />
             <Ruler pps={pps} vp={vp} totalUs={totalUs} />
           </div>
+          <AddTrackRow count={overlayTracks} />
           <OverlayTracks pps={pps} rows={overlayTracks} />
           <Row label="Video" icon={<Film className="size-3.5" />} height={VIDEO_ROW_H}><VideoTrack pps={pps} vp={vp} /></Row>
           <Row label="Audio" icon={<AudioLines className="size-3.5" />} height={AUDIO_ROW_H}><AudioTrack pps={pps} vp={vp} /></Row>
           <Playhead pps={pps} height={contentH} scrollRef={scrollRef} />
+          <TimelineContextMenu />
         </div>
       </div>
     </div>
@@ -224,11 +252,11 @@ function TimeReadout() {
   );
 }
 
-export function Row({ label, icon, height, children, drop, track }: { label: string; icon: React.ReactNode; height: number; children?: React.ReactNode; drop?: boolean; track?: number }) {
+export function Row({ label, icon, height, children, drop, track, header, dim }: { label: string; icon: React.ReactNode; height: number; children?: React.ReactNode; drop?: boolean; track?: number; header?: React.ReactNode; dim?: boolean }) {
   return (
-    <div className="flex border-b border-border/70" style={{ height }}>
-      <div className="sticky left-0 z-20 flex shrink-0 items-center gap-1.5 border-r border-border bg-panel px-3 text-[11px] text-muted" style={{ width: LABEL_W }}>
-        {icon}{label}
+    <div className={cn("flex border-b border-border/70", dim && "[&>div:last-child]:opacity-40")} style={{ height }}>
+      <div className="group/row sticky left-0 z-20 flex shrink-0 items-center gap-1.5 border-r border-border bg-panel px-3 text-[11px] text-muted" style={{ width: LABEL_W }}>
+        {header ?? <>{icon}{label}</>}
       </div>
       <div className="relative min-w-0 flex-1" data-drop={drop ? "timeline" : undefined} data-track={track}>{children}</div>
     </div>

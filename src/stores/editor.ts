@@ -282,12 +282,21 @@ export const useEditor = create<EditorStore>((set, get) => ({
 }));
 
 /** Frame rate of the first part (used for timecode and frame stepping). */
+/** Output frame rate (first part's source rate; 30 when unknown). */
+export function fpsOf(s: Pick<EditorStore, "snapshot" | "assets">): number {
+  const first = s.snapshot?.timeline.parts[0];
+  const a = first ? s.assets.find((x) => x.id === first.assetId) : undefined;
+  return a && a.info.fpsDen ? a.info.fpsNum / a.info.fpsDen : 30;
+}
+
 export function useFps(): number {
-  return useEditor((s) => {
-    const first = s.snapshot?.timeline.parts[0];
-    const a = first ? s.assets.find((x) => x.id === first.assetId) : undefined;
-    return a && a.info.fpsDen ? a.info.fpsNum / a.info.fpsDen : 30;
-  });
+  return useEditor(fpsOf);
+}
+
+/** Rounds an output time to the nearest frame start. */
+export function snapToFrame(us: number, fps: number): number {
+  const f = 1e6 / (fps || 30);
+  return Math.round(Math.round(us / f) * f);
 }
 
 /** Output frame size (first part's source size). */

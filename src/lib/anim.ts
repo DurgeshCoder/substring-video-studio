@@ -12,6 +12,10 @@ export const easeInCubic = (p: number) => Math.pow(clip01(p), 3);
 export const SLIDE_FRACTION = 0.05;
 /** compile.rs ZOOM_FROM: zoom animations scale from/to this size. */
 export const ZOOM_FROM = 0.85;
+/** compile.rs POP_FROM: pop animations scale from/to this size (springy on the way in). */
+export const POP_FROM = 0.5;
+/** Ease-out-back: overshoots ~10 % then settles (compile.rs back_in_expr). */
+export const easeOutBack = (p: number) => { const q = clip01(p) - 1; return 1 + 2.70158 * q * q * q + 1.70158 * q * q; };
 /** compile.rs BLUR_SIGMA_1080: gblur sigma at a 1080-px-high frame. */
 export const BLUR_SIGMA_1080 = 14;
 
@@ -43,7 +47,10 @@ export function overlayFrame(o: Overlay, tUs: number, frameW: number, frameH: nu
     const e = easeOutCubic((tUs - o.startUs) / din);
     if (o.animIn.kind === "slideUp") dy += (1 - e) * Math.round(frameH * SLIDE_FRACTION);
     if (o.animIn.kind === "slideLeft") dx += (1 - e) * Math.round(frameW * SLIDE_FRACTION);
+    if (o.animIn.kind === "slideDown") dy -= (1 - e) * Math.round(frameH * SLIDE_FRACTION);
+    if (o.animIn.kind === "slideRight") dx -= (1 - e) * Math.round(frameW * SLIDE_FRACTION);
     if (o.animIn.kind === "zoom") scale *= ZOOM_FROM + (1 - ZOOM_FROM) * e;
+    if (o.animIn.kind === "pop") scale *= POP_FROM + (1 - POP_FROM) * easeOutBack((tUs - o.startUs) / din);
     if (o.animIn.kind === "blur" && tUs <= o.startUs + din) blurAlpha += o.opacity * (1 - clip01((tUs - o.startUs) / din));
   }
   if (o.animOut.kind !== "none" && dout > 0) {
@@ -52,7 +59,10 @@ export function overlayFrame(o: Overlay, tUs: number, frameW: number, frameH: nu
     const e = easeInCubic((tUs - outStart) / dout);
     if (o.animOut.kind === "slideUp") dy -= e * Math.round(frameH * SLIDE_FRACTION);
     if (o.animOut.kind === "slideLeft") dx -= e * Math.round(frameW * SLIDE_FRACTION);
+    if (o.animOut.kind === "slideDown") dy += e * Math.round(frameH * SLIDE_FRACTION);
+    if (o.animOut.kind === "slideRight") dx += e * Math.round(frameW * SLIDE_FRACTION);
     if (o.animOut.kind === "zoom") scale *= 1 - (1 - ZOOM_FROM) * e;
+    if (o.animOut.kind === "pop") scale *= 1 - (1 - POP_FROM) * e;
     if (o.animOut.kind === "blur" && tUs >= outStart) blurAlpha += o.opacity * clip01((tUs - outStart) / dout);
   }
   return { visible: true, alpha, dx, dy, scale, blurAlpha: clip01(blurAlpha) };

@@ -237,6 +237,7 @@ mod tests {
             source_out_us: o,
             asset_duration_us: d,
             speed: 1.0,
+            volume: 1.0,
         }
     }
     const M: Us = 60_000_000;

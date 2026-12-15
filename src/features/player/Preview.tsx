@@ -110,7 +110,8 @@ function ProgramPreview() {
       const rate = layer?.rate ?? part.speed ?? 1;
       if (v.playbackRate !== rate) v.playbackRate = rate;
       v.style.zIndex = String(order < 0 ? 0 : order + 1);
-      v.volume = layer ? Math.min(1, layer.volume * volume) : 0;
+      // Part gain above 100% is heard at 100% here; export applies the full gain.
+      v.volume = layer ? Math.min(1, layer.volume * volume * (part.volume ?? 1)) : 0;
       v.muted = !layer;
       if (v.readyState < 1) { anyWaiting = anyWaiting || !!layer; continue; }
       const drift = Math.abs(v.currentTime - targetS);

@@ -90,3 +90,21 @@ html.mac { --titlebar-inset: calc(86px / var(--app-zoom, 1)); }
 :root[data-theme="light"] .hatch-review { background-image: repeating-linear-gradient(135deg, rgba(185,124,6,.55) 0 4px, rgba(185,124,6,.1) 4px 8px); }
 /* Theme switch fades instead of flashing. */
 html.theme-switching * { transition: background-color .15s ease, border-color .15s ease, color .15s ease !important; }
+
+/* Overlay template cards: replay the in-animation on hover (mirrors lib/anim.ts curves). */
+@keyframes tpl-pop { 0% { transform: scale(.5); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
+@keyframes tpl-zoom { 0% { transform: scale(.85); opacity: 0 } 100% { transform: none; opacity: 1 } }
+@keyframes tpl-fade { 0% { opacity: 0 } 100% { opacity: 1 } }
+@keyframes tpl-slideUp { 0% { transform: translateY(40%); opacity: 0 } 100% { transform: none; opacity: 1 } }
+@keyframes tpl-slideDown { 0% { transform: translateY(-40%); opacity: 0 } 100% { transform: none; opacity: 1 } }
+@keyframes tpl-slideLeft { 0% { transform: translateX(15%); opacity: 0 } 100% { transform: none; opacity: 1 } }
+@keyframes tpl-slideRight { 0% { transform: translateX(-15%); opacity: 0 } 100% { transform: none; opacity: 1 } }
+@keyframes tpl-blur { 0% { filter: blur(4px); opacity: 0 } 100% { filter: none; opacity: 1 } }
+.group:hover .tpl-anim-pop { animation: tpl-pop .45s cubic-bezier(.34,1.56,.64,1) }
+.group:hover .tpl-anim-zoom { animation: tpl-zoom .35s cubic-bezier(.33,1,.68,1) }
+.group:hover .tpl-anim-fade { animation: tpl-fade .3s linear }
+.group:hover .tpl-anim-slideUp { animation: tpl-slideUp .35s cubic-bezier(.33,1,.68,1) }
+.group:hover .tpl-anim-slideDown { animation: tpl-slideDown .35s cubic-bezier(.33,1,.68,1) }
+.group:hover .tpl-anim-slideLeft { animation: tpl-slideLeft .35s cubic-bezier(.33,1,.68,1) }
+.group:hover .tpl-anim-slideRight { animation: tpl-slideRight .35s cubic-bezier(.33,1,.68,1) }
+.group:hover .tpl-anim-blur { animation: tpl-blur .35s ease-out }

@@ -17,7 +17,11 @@ function snap(v: number, targets: number[]) {
 
 /** Renders overlay rasters over the preview, with move/resize for the selected one. */
 export function OverlayLayer({ frameW, frameH, boxW, boxH }: { frameW: number; frameH: number; boxW: number; boxH: number }) {
-  const overlays = useEditor((s) => s.snapshot?.timeline.overlays ?? []);
+  const allOverlays = useEditor((s) => s.snapshot?.timeline.overlays);
+  const tracks = useEditor((s) => s.snapshot?.timeline.tracks);
+  // Hidden tracks are not shown (or exported); locked ones cannot be moved here.
+  const overlays = (allOverlays ?? []).filter((o) => !tracks?.[o.track]?.hidden);
+  const locked = (o: Overlay) => !!tracks?.[o.track]?.locked;
   const t = useEditor((s) => s.playheadUs);
   const selection = useEditor((s) => s.selection);
   const drafts = useEditor((s) => s.draftRasters);
@@ -31,7 +35,7 @@ export function OverlayLayer({ frameW, frameH, boxW, boxH }: { frameW: number; f
     e.stopPropagation();
     e.preventDefault();
     setSelection({ type: "overlay", id: o.id });
-    if (useEditor.getState().playing) return;
+    if (useEditor.getState().playing || locked(o)) return;
     const sx = e.clientX, sy = e.clientY;
     const base = { x: o.x, y: o.y, w: o.w, h: o.h };
     const aspect = o.w / o.h;

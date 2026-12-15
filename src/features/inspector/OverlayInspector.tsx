@@ -93,6 +93,12 @@ export function OverlayInspector({ overlay }: { overlay: Overlay }) {
           <Row label="Outline"><NumberInput className="w-20" value={st.outlineWidth} min={0} max={20} onChange={(v) => setStyle({ outlineWidth: v }, true)} suffix="px" /><Color value={st.outlineColor} onChange={(v) => setStyle({ outlineColor: v }, true)} /></Row>
           <SectionTitle>Background</SectionTitle>
           <Row label="Color"><Color value={st.bgColor} onChange={(v) => setStyle({ bgColor: v }, true)} /></Row>
+          <Row label="Gradient">
+            <Switch checked={!!st.bgColor2} onChange={(v) => setStyle({ bgColor2: v ? "#2563eb" : undefined })} />
+            {st.bgColor2 && <Color value={st.bgColor2} onChange={(v) => setStyle({ bgColor2: v }, true)} />}
+          </Row>
+          <Row label="Accent bar"><NumberInput className="w-20" value={st.accentWidth ?? 0} min={0} max={40} onChange={(v) => setStyle({ accentWidth: v }, true)} suffix="px" /><Color value={st.accentColor ?? "#22d3ee"} onChange={(v) => setStyle({ accentColor: v }, true)} /></Row>
+          <Row label="Border"><NumberInput className="w-20" value={st.borderWidth ?? 0} min={0} max={20} onChange={(v) => setStyle({ borderWidth: v }, true)} suffix="px" /><Color value={st.borderColor ?? "#ffffff"} onChange={(v) => setStyle({ borderColor: v }, true)} /></Row>
           <Field label="Opacity"><Slider value={st.bgOpacity * 100} min={0} max={100} onChange={(v) => setO({ ...o, style: { ...o.style, bgOpacity: v / 100 } })} onCommit={(v) => setStyle({ bgOpacity: v / 100 })} /></Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Corner radius"><NumberInput value={st.bgRadius} min={0} max={200} onChange={(v) => setStyle({ bgRadius: v }, true)} suffix="px" /></Field>

@@ -57,7 +57,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "cut", label: "Cut overlay", group: "Timeline editing", keys: ["Mod+X"] },
   { id: "copy", label: "Copy overlay", group: "Timeline editing", keys: ["Mod+C"] },
   { id: "paste", label: "Paste overlay at playhead", group: "Timeline editing", keys: ["Mod+V"] },
-  { id: "duplicate", label: "Duplicate overlay", group: "Timeline editing", keys: ["Mod+D"] },
+  { id: "duplicate", label: "Duplicate part or overlay", group: "Timeline editing", keys: ["Mod+D"] },
   { id: "undo", label: "Undo", group: "Timeline editing", keys: ["Mod+Z"] },
   { id: "redo", label: "Redo", group: "Timeline editing", keys: ["Mod+Shift+Z"] },
   { id: "deselect", label: "Deselect all", group: "Timeline editing", keys: ["Mod+Shift+A", "Escape"] },

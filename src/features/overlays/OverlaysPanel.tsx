@@ -4,14 +4,17 @@ import { SectionTitle } from "@/components/ui/controls";
 import { Tip } from "@/components/ui/tooltip";
 import { beginDrag } from "@/lib/dnd";
 import { DEFAULT_TEXT_STYLE } from "@/lib/raster";
-import { TEXT_TEMPLATES, type TextTemplate } from "@/lib/templates";
+import { MODERN_TEMPLATES, TEXT_TEMPLATES, type TextTemplate } from "@/lib/templates";
 import { cn, duration } from "@/lib/utils";
 import { useEditor } from "@/stores/editor";
 import { createFromPayload, pickImage } from "./create";
 
 function TemplateCard({ t }: { t: TextTemplate }) {
   const st = { ...DEFAULT_TEXT_STYLE, ...t.style };
-  const bg = st.bgOpacity > 0 ? `${st.bgColor}${Math.round(st.bgOpacity * 255).toString(16).padStart(2, "0")}` : "transparent";
+  const a = (c: string) => `${c}${Math.round(st.bgOpacity * 255).toString(16).padStart(2, "0")}`;
+  const bg = st.bgOpacity <= 0 ? "transparent" : st.bgColor2 ? `linear-gradient(135deg, ${a(st.bgColor)}, ${a(st.bgColor2)})` : a(st.bgColor);
+  const accent = st.bgOpacity > 0 && (st.accentWidth ?? 0) > 0 ? `inset ${Math.max(2, (st.accentWidth ?? 0) / 4)}px 0 0 ${st.accentColor ?? "#22d3ee"}` : undefined;
+  const border = (st.borderWidth ?? 0) > 0 ? `0 0 0 1px ${st.borderColor ?? "#fff"}88` : undefined;
   return (
     <button
       onPointerDown={(e) => beginDrag(e, { kind: "textTemplate", templateId: t.id, label: t.name })}
@@ -20,9 +23,9 @@ function TemplateCard({ t }: { t: TextTemplate }) {
       title="Click to add at the playhead, or drag onto the preview / timeline">
       <div className="relative aspect-video w-full bg-gradient-to-br from-raised to-panel-2">
       <div className="pointer-events-none absolute" style={{ left: `${t.box.x * 100}%`, top: `${t.box.y * 100}%`, width: `${t.box.w * 100}%`, height: `${t.box.h * 100}%` }}>
-        <div className="flex size-full items-center overflow-hidden whitespace-nowrap"
+        <div className={cn("flex size-full items-center overflow-hidden whitespace-nowrap [&]:block [&]:truncate [&]:leading-[inherit]", `tpl-anim-${t.animIn.kind}`)}
           style={{
-            background: bg, borderRadius: st.bgRadius / 8, color: st.color, fontWeight: st.fontWeight, fontSize: Math.max(5, st.fontSize / 11),
+            background: bg, boxShadow: [accent, border].filter(Boolean).join(", ") || undefined, textTransform: st.uppercase ? "uppercase" : undefined, fontFamily: st.fontFamily, borderRadius: st.bgRadius / 8, color: st.color, fontWeight: st.fontWeight, fontSize: Math.max(6, st.fontSize / 8), textOverflow: "ellipsis",
             justifyContent: st.align === "left" ? "flex-start" : st.align === "right" ? "flex-end" : "center", padding: `0 ${st.padding / 10}px`,
             WebkitTextStroke: st.outlineWidth ? `${st.outlineWidth / 6}px ${st.outlineColor}` : undefined, textShadow: st.shadow ? "0 1px 3px rgba(0,0,0,.6)" : undefined,
           }}>{t.text}</div>
@@ -52,8 +55,13 @@ export function OverlaysPanel() {
   return (
     <div className="space-y-5 p-3">
       <section>
-        <SectionTitle>Text</SectionTitle>
-        <p className="mb-2 text-[11px] text-faint">Nothing is added automatically. Click to place at the playhead, or drag onto the preview or the timeline.</p>
+        <SectionTitle>Modern · animated</SectionTitle>
+        <p className="mb-2 text-[11px] text-faint">Nothing is added automatically. Click to place at the playhead, or drag onto the preview or the timeline. Hover a card to see its animation.</p>
+        <div className="grid grid-cols-2 gap-2">{MODERN_TEMPLATES.map((t) => <TemplateCard key={t.id} t={t} />)}</div>
+      </section>
+
+      <section>
+        <SectionTitle>Classic</SectionTitle>
         <div className="grid grid-cols-2 gap-2">{TEXT_TEMPLATES.map((t) => <TemplateCard key={t.id} t={t} />)}</div>
       </section>
 

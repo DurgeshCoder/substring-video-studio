@@ -6,6 +6,10 @@ import { useEditor } from "@/stores/editor";
 import type { Viewport } from "./Timeline";
 import { LABEL_W, VIDEO_ROW_H, snapUs } from "./geometry";
 import { splitAtOutput } from "./actions";
+import { useTimelineMenu } from "./ContextMenu";
+import { VolumeX } from "lucide-react";
+import { fpsOf, snapToFrame } from "@/stores/editor";
+import { timecode } from "@/lib/utils";
 import { outputToSource, sourceToOutput } from "@/features/player/mix";
 import { JOIN_LABEL } from "@/features/transitions/TransitionsPanel";
 
@@ -73,6 +77,10 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
   const selection = useEditor((s) => s.selection);
   const tool = useEditor((s) => s.tool);
   const [draft, setDraft] = useState<TrimDraft | null>(null);
+  // Live fade lengths while a fade handle is dragged.
+  const [fadeDraft, setFadeDraft] = useState<{ in: number; out: number } | null>(null);
+  // Blade tool: where the cut would land (frame-snapped output time).
+  const [bladeUs, setBladeUs] = useState<number | null>(null);
   if (!snap) return null;
   const l = snap.layout;
   const x = (us: number) => (us / 1e6) * pps;
@@ -124,23 +132,39 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
     const base = which === "in" ? t.fadeInUs : t.fadeOutUs;
     let cur = base;
     const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture?.(e.pointerId);
     const move = (ev: PointerEvent) => {
       const d = ((ev.clientX - sx) / pps) * 1e6 * (which === "in" ? 1 : -1);
       cur = Math.round(Math.min(5_000_000, Math.max(0, base + d)) / 50_000) * 50_000;
-      el.dataset.v = String(cur);
       el.title = `${(cur / 1e6).toFixed(2)}s`;
+      setFadeDraft({ in: which === "in" ? cur : l.fadeIn.videoUs, out: which === "out" ? cur : l.fadeOut.videoUs });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      if (cur !== base) void st.edit({ type: "setFades", fadeInUs: which === "in" ? cur : t.fadeInUs, fadeOutUs: which === "out" ? cur : t.fadeOutUs });
+      if (cur !== base) void st.edit({ type: "setFades", fadeInUs: which === "in" ? cur : t.fadeInUs, fadeOutUs: which === "out" ? cur : t.fadeOutUs }).finally(() => setFadeDraft(null));
+      else setFadeDraft(null);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
 
+  const fadeIn = fadeDraft?.in ?? l.fadeIn.videoUs;
+  const fadeOut = fadeDraft?.out ?? l.fadeOut.videoUs;
+  const fps = fpsOf(useEditor.getState());
+  const onBladeMove = (e: React.PointerEvent) => {
+    if (tool !== "blade") return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setBladeUs(snapToFrame(((e.clientX - r.left) / pps) * 1e6, fps));
+  };
+
   return (
-    <div className="absolute inset-0 py-1">
+    <div className="absolute inset-0 py-1" onPointerMove={onBladeMove} onPointerLeave={() => setBladeUs(null)}>
+      {tool === "blade" && bladeUs !== null && bladeUs < l.totalUs && (
+        <div className="pointer-events-none absolute inset-y-0 z-[8] w-px bg-remove shadow-[0_0_4px_rgba(240,97,109,.8)]" style={{ left: x(bladeUs) }}>
+          <span className="absolute -top-0.5 left-1 whitespace-nowrap rounded bg-remove px-1 font-mono text-[9px] text-white">{timecode(bladeUs, fps)}</span>
+        </div>
+      )}
       {l.parts.map((p, i) => {
         const asset = assets.find((a) => a.id === p.assetId);
         const d = draft?.partId === p.partId ? draft : null;
@@ -158,6 +182,7 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
             className={cn("group absolute bottom-1 top-1 overflow-hidden rounded-md border bg-clip", selected ? "border-accent ring-1 ring-accent/60" : "border-border-strong hover:border-accent/60", asset?.missing && "border-remove")}
             style={{ left, width, zIndex: selected ? 3 : 1 }}
             onPointerDown={(e) => {
+              if (e.button !== 0) return;
               const st = useEditor.getState();
               if (tool === "blade") {
                 const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -165,11 +190,19 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
                 return;
               }
               st.setSelection({ type: "part", id: p.partId });
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              useEditor.getState().setSelection({ type: "part", id: p.partId });
+              useTimelineMenu.getState().open(e.clientX, e.clientY, { type: "part", id: p.partId, atUs: left / pps * 1e6 + ((e.clientX - r.left) / pps) * 1e6 });
             }}>
             <div className="absolute inset-x-0 top-0 z-[3] flex h-[18px] items-center gap-1.5 bg-clip-head px-1.5 text-[10px]">
               <span className="font-semibold text-accent">{i + 1}</span>
               <span className="truncate text-fg/90">{asset?.displayName ?? "Missing"}</span>
-              {speed !== 1 && <span className="shrink-0 rounded bg-amber-400/90 px-1 font-semibold text-black" title={`Plays ${speed}× faster (silent gap)`}>{speed}×</span>}
+              {speed !== 1 && <span className="shrink-0 rounded bg-amber-400/90 px-1 font-semibold text-black" title={`Plays ${speed}× faster`}>{speed}×</span>}
+              {p.volume === 0 && <span title="Audio muted" className="shrink-0 text-remove"><VolumeX className="size-3" /></span>}
+              {p.volume > 0 && p.volume !== 1 && <span className="shrink-0 rounded bg-hover px-1 text-muted" title="Audio volume">{Math.round(p.volume * 100)}%</span>}
               <span className="ml-auto shrink-0 text-faint tabular-nums">{((outUs - inUs) / speed / 1e6).toFixed(1)}s</span>
             </div>
             {asset && <Filmstrip asset={asset} inUs={inUs} pps={spps} left={left} width={width} vp={vp} />}
@@ -209,12 +242,12 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
       })}
 
       {l.parts.length > 0 && <>
-        <div className="pointer-events-none absolute bottom-1 top-[22px] z-[5] bg-gradient-to-r from-black/80 to-transparent" style={{ left: 0, width: x(l.fadeIn.videoUs) }} />
-        <div onPointerDown={(e) => fadeDrag(e, "in")} title={`Fade in ${(l.fadeIn.videoUs / 1e6).toFixed(2)}s — drag`}
-          className="absolute top-[18px] z-[7] size-3 -translate-x-1/2 cursor-ew-resize rounded-full border-2 border-white bg-panel shadow" style={{ left: Math.max(6, x(l.fadeIn.videoUs)) }} />
-        <div className="pointer-events-none absolute bottom-1 top-[22px] z-[5] bg-gradient-to-l from-black/80 to-transparent" style={{ left: x(l.totalUs - l.fadeOut.videoUs), width: x(l.fadeOut.videoUs) }} />
-        <div onPointerDown={(e) => fadeDrag(e, "out")} title={`Fade out ${(l.fadeOut.videoUs / 1e6).toFixed(2)}s — drag`}
-          className="absolute top-[18px] z-[7] size-3 -translate-x-1/2 cursor-ew-resize rounded-full border-2 border-white bg-panel shadow" style={{ left: x(l.totalUs - l.fadeOut.videoUs) - (l.fadeOut.videoUs === 0 ? 6 : 0) }} />
+        <div className="pointer-events-none absolute bottom-1 top-[22px] z-[5] bg-gradient-to-r from-black/80 to-transparent" style={{ left: 0, width: x(fadeIn) }} />
+        <div onPointerDown={(e) => fadeDrag(e, "in")} title={`Fade in ${(fadeIn / 1e6).toFixed(2)}s — drag`}
+          className="absolute top-[18px] z-[7] size-3 -translate-x-1/2 cursor-ew-resize rounded-full border-2 border-white bg-panel shadow" style={{ left: Math.max(6, x(fadeIn)) }} />
+        <div className="pointer-events-none absolute bottom-1 top-[22px] z-[5] bg-gradient-to-l from-black/80 to-transparent" style={{ left: x(l.totalUs - fadeOut), width: x(fadeOut) }} />
+        <div onPointerDown={(e) => fadeDrag(e, "out")} title={`Fade out ${(fadeOut / 1e6).toFixed(2)}s — drag`}
+          className="absolute top-[18px] z-[7] size-3 -translate-x-1/2 cursor-ew-resize rounded-full border-2 border-white bg-panel shadow" style={{ left: x(l.totalUs - fadeOut) - (fadeOut === 0 ? 6 : 0) }} />
       </>}
     </div>
   );

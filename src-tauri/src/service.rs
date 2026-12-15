@@ -251,6 +251,7 @@ pub fn import_media(app: &AppHandle, state: &AppState, project_id: &str, paths: 
             source_out_us: a.duration_us,
             asset_duration_us: a.duration_us,
             speed: 1.0,
+            volume: 1.0,
         })
         .collect();
     let added = timeline::apply(
@@ -1245,6 +1246,7 @@ mod tests {
             source_out_us: D,
             asset_duration_us: D,
             speed: 1.0,
+            volume: 1.0,
         };
         let join = Join {
             kind: JoinKind::Cut,

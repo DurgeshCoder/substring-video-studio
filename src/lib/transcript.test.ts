@@ -12,8 +12,8 @@ const t: Transcript = {
 const layout: Layout = {
   totalUs: 5_400_000, joins: [], fadeIn: { videoUs: 0, audioUs: 0 }, fadeOut: { videoUs: 0, audioUs: 0 },
   parts: [
-    { partId: "p1", assetId: "A", sourceInUs: 0, sourceOutUs: 1_350_000, outStartUs: 0, outEndUs: 1_350_000, speed: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
-    { partId: "p2", assetId: "A", sourceInUs: 1_900_000, sourceOutUs: 10_000_000, outStartUs: 1_350_000, outEndUs: 5_400_000, speed: 2, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
+    { partId: "p1", assetId: "A", sourceInUs: 0, sourceOutUs: 1_350_000, outStartUs: 0, outEndUs: 1_350_000, speed: 1, volume: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
+    { partId: "p2", assetId: "A", sourceInUs: 1_900_000, sourceOutUs: 10_000_000, outStartUs: 1_350_000, outEndUs: 5_400_000, speed: 2, volume: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
   ],
 };
 

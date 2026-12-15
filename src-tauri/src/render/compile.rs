@@ -233,6 +233,14 @@ fn codec_args(
 pub const BLUR_SIGMA_1080: f64 = 14.0;
 /// Zoom animation: scale from/to this fraction. Mirrors src/lib/anim.ts.
 pub const ZOOM_FROM: f64 = 0.85;
+/// Pop animation: scale from/to this fraction (springy overshoot on the way in). Mirrors src/lib/anim.ts.
+pub const POP_FROM: f64 = 0.5;
+
+/// ffmpeg expression: ease-out-back (overshoots ~10% then settles), 0→1.
+fn back_in_expr(start: i64, dur: i64) -> String {
+    let q = format!("(clip((t-{})/{},0,1)-1)", s(start), s(dur.max(1)));
+    format!("(1+2.70158*pow({q},3)+1.70158*pow({q},2))")
+}
 
 fn zoom_scale_expr(o: &Overlay, end: i64) -> String {
     let mut f = Vec::new();
@@ -247,6 +255,20 @@ fn zoom_scale_expr(o: &Overlay, end: i64) -> String {
         f.push(format!(
             "(1-{}*{})",
             1.0 - ZOOM_FROM,
+            ease_out_expr(end - o.anim_out.duration_us, o.anim_out.duration_us)
+        ));
+    }
+    if o.anim_in.kind == AnimKind::Pop && o.anim_in.duration_us > 0 {
+        f.push(format!(
+            "({POP_FROM}+{}*{})",
+            1.0 - POP_FROM,
+            back_in_expr(o.start_us, o.anim_in.duration_us)
+        ));
+    }
+    if o.anim_out.kind == AnimKind::Pop && o.anim_out.duration_us > 0 {
+        f.push(format!(
+            "(1-{}*{})",
+            1.0 - POP_FROM,
             ease_out_expr(end - o.anim_out.duration_us, o.anim_out.duration_us)
         ));
     }
@@ -283,6 +305,20 @@ pub fn overlay_position(o: &Overlay, w: i64, h: i64) -> (String, String) {
                     (w as f64 * 0.05).round()
                 )
             }
+            AnimKind::SlideDown => {
+                y = format!(
+                    "{y}-(1-{})*{}",
+                    ease_in_expr(o.start_us, o.anim_in.duration_us),
+                    (h as f64 * 0.05).round()
+                )
+            }
+            AnimKind::SlideRight => {
+                x = format!(
+                    "{x}-(1-{})*{}",
+                    ease_in_expr(o.start_us, o.anim_in.duration_us),
+                    (w as f64 * 0.05).round()
+                )
+            }
             _ => {}
         }
     }
@@ -298,6 +334,20 @@ pub fn overlay_position(o: &Overlay, w: i64, h: i64) -> (String, String) {
             AnimKind::SlideLeft => {
                 x = format!(
                     "{x}-{}*{}",
+                    ease_out_expr(out_start, o.anim_out.duration_us),
+                    (w as f64 * 0.05).round()
+                )
+            }
+            AnimKind::SlideDown => {
+                y = format!(
+                    "{y}+{}*{}",
+                    ease_out_expr(out_start, o.anim_out.duration_us),
+                    (h as f64 * 0.05).round()
+                )
+            }
+            AnimKind::SlideRight => {
+                x = format!(
+                    "{x}+{}*{}",
                     ease_out_expr(out_start, o.anim_out.duration_us),
                     (w as f64 * 0.05).round()
                 )
@@ -350,7 +400,10 @@ pub fn compile(
         } else {
             String::new()
         };
-        let aspeed = if sped { format!(",atempo={:.6}", p.speed) } else { String::new() };
+        let mut aspeed = if sped { format!(",atempo={:.6}", p.speed) } else { String::new() };
+        if (p.volume - 1.0).abs() > 1e-6 {
+            let _ = write!(aspeed, ",volume={:.4}", p.volume.clamp(0.0, 2.0));
+        }
         // Join smoothing: soft fades over non-speech padding only (linear, mirrored in preview).
         let mut env = String::new();
         if p.audio_lead_fade_us > 0 {
@@ -478,7 +531,9 @@ pub fn compile(
     let _ = writeln!(f, "[{ca}]{}[abase];", if af.is_empty() { "anull".into() } else { af.join(",") });
 
     // Overlays (sorted by track = z-order).
-    let mut ovs: Vec<&Overlay> = t.overlays.iter().filter(|o| o.start_us < total).collect();
+    // Hidden tracks are left out (Timeline::tracks).
+    let hidden = |o: &Overlay| t.tracks.get(o.track as usize).is_some_and(|tr| tr.hidden);
+    let mut ovs: Vec<&Overlay> = t.overlays.iter().filter(|o| o.start_us < total && !hidden(o)).collect();
     ovs.sort_by_key(|o| o.track);
     let mut base = "vbase".to_string();
     for (k, o) in ovs.iter().enumerate() {
@@ -505,7 +560,7 @@ pub fn compile(
         let out_start = end - o.anim_out.duration_us;
         let has_in = |k: AnimKind| o.anim_in.kind == k && o.anim_in.duration_us > 0;
         let has_out = |k: AnimKind| o.anim_out.kind == k && o.anim_out.duration_us > 0;
-        let zoom = has_in(AnimKind::Zoom) || has_out(AnimKind::Zoom);
+        let zoom = has_in(AnimKind::Zoom) || has_out(AnimKind::Zoom) || has_in(AnimKind::Pop) || has_out(AnimKind::Pop);
         let mut chain = vec!["format=rgba".to_string()];
         if zoom {
             let sc = zoom_scale_expr(o, end);
@@ -666,6 +721,7 @@ mod tests {
                 source_out_us: 9_000_000,
                 asset_duration_us: 10_000_000,
                 speed: 1.0,
+                volume: 1.0,
             },
             Part {
                 id: "p2".into(),
@@ -674,6 +730,7 @@ mod tests {
                 source_out_us: 9_500_000,
                 asset_duration_us: 10_000_000,
                 speed: 1.0,
+                volume: 1.0,
             },
         ];
         let mut t = apply(
@@ -809,6 +866,57 @@ mod tests {
         assert!(c.filter.contains("fade=t=in:st=2.000000:d=0.500000:alpha=1"));
         assert!(c.filter.contains("fade=t=out:st=5.500000:d=0.500000:alpha=1"));
         assert!(c.filter.contains("y='756+(1-(1-pow(1-clip((t-2.000000)/0.500000,0,1),3)))*54'"));
+    }
+
+    #[test]
+    fn hidden_tracks_pop_slides_and_part_volume_compile() {
+        let (mut t, _, a) = setup(JoinKind::Cut);
+        let mk = |id: &str, track: u32, ain: AnimKind, aout: AnimKind| Overlay {
+            id: id.into(),
+            kind: OverlayKind::Text,
+            name: id.into(),
+            track,
+            start_us: 1_000_000,
+            end_us: 3_000_000,
+            x: 0.1,
+            y: 0.1,
+            w: 0.5,
+            h: 0.1,
+            opacity: 1.0,
+            anim_in: Anim {
+                kind: ain,
+                duration_us: 500_000,
+            },
+            anim_out: Anim {
+                kind: aout,
+                duration_us: 500_000,
+            },
+            style: serde_json::json!({}),
+            text: Some(id.into()),
+            image_path: None,
+            raster_path: Some(format!("/tmp/{id}.png")),
+        };
+        t.overlays.push(mk("shown", 0, AnimKind::Pop, AnimKind::SlideDown));
+        t.overlays.push(mk("hidden", 1, AnimKind::SlideRight, AnimKind::Fade));
+        t.tracks = vec![
+            crate::timeline::OverlayTrack::default(),
+            crate::timeline::OverlayTrack {
+                name: "x".into(),
+                hidden: true,
+                locked: false,
+            },
+        ];
+        t.parts[0].volume = 0.5;
+        let l = compute_layout(&t, &HashMap::new());
+        let c = compile(&t, &l, &a, 0, &ExportSettings::default(), true, true).unwrap();
+        assert!(c.input_args.iter().any(|i| i == "/tmp/shown.png"));
+        assert!(!c.input_args.iter().any(|i| i == "/tmp/hidden.png"), "hidden track exported");
+        // Pop: springy scale from 50% (ease-out-back), evaluated per frame.
+        assert!(c.filter.contains("(0.5+0.5*(1+2.70158*pow((clip((t-1.000000)/0.500000,0,1)-1),3)"));
+        assert!(c.filter.contains(":eval=frame"));
+        // Slide down on the way out: y grows.
+        assert!(c.filter.contains("+pow(clip((t-2.500000)/0.500000,0,1),3)*54"));
+        assert!(c.filter.contains(",volume=0.5000"));
     }
 
     #[test]
