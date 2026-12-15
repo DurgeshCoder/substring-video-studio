@@ -2,10 +2,20 @@
 
 ## Unreleased (2026-12-15)
 ### Added — editing
+- Background music: a Music track under the lecture audio. Add an MP3/M4A/WAV/FLAC/OGG/AIFF file (File → Add background music…, the + on the Music track, or ⌘⇧M), drag to move, drag edges to trim, set volume (default 20 %, under the voice), fade in/out, mute or remove. The export mixes it under the normalized lecture audio and follows the lecture fades; the music file is only read.
+- Preview speed: watch and edit at 1.25×, 1.5× or 2× (buttons next to the play controls, View → Preview speed, Shift+. / Shift+,). Only the preview plays faster; the export is unchanged.
 - Right-click a part on the timeline: split here, split at playhead, duplicate, move earlier/later, speed (1×–4×), mute or volume (50–200 %), delete. The same controls are in Properties → Clip; ⌘D duplicates the selected part.
 - Overlay tracks: "Add track", rename (double-click), hide (also left out of the export), lock, and remove an empty track. Up to 12 tracks.
 - Six modern animated overlay templates (gradient lower third, glass title, topic pill, code tip, warning note, subscribe badge) and three new animations: Pop, Slide ↓, Slide →. Text overlays can have a gradient background, an accent bar and a border.
 - Smoother splitting: the blade tool shows where the cut lands (frame timecode), splits land on frame starts, and the fade handles update live while dragged.
+
+### Added — tracks
+- Tracks hold anything: every track above the lecture can carry text, images, **video clips** and **audio** side by side. Use the + on a track (Text, Image…, Video clip…, Audio…), File → Add video clip… (⌘⇧B) or Add audio… (⌘⇧M). Drag items along a track or onto another track; hidden tracks are left out of the preview and the export, sound included. The separate Music row is gone; music clips now sit on normal tracks.
+- Video clips (B-roll, picture-in-picture; MP4/MOV/M4V/WebM): placed bottom-right with their aspect kept, Full frame / Picture-in-picture buttons, the same in/out animations as overlays, trimming moves the in-point in the file, and the clip's own audio can be raised from muted (default) up to 200 %. The clip file is only read.
+
+### Fixed
+- Transitions at cuts now show: a crossfade/zoom/blur/dip on a cut with speech on both sides (a split or a mid-lecture cut) used to silently play as a hard cut, because overlapping would mix words. It now plays as a quick dip through black in place (≤0.2 s each side, no time removed, audio untouched), the same in preview and export.
+- Preview playback no longer freezes at some cuts. The preview clock used to wait indefinitely for a video that was seeking or had reached the end of its file; now it waits at most 0.4 s, then keeps running and lets the video catch up. A third video element preloads the next part (also when it comes from the same file) 4 s ahead, so most cuts do not need to seek at all. Export is unaffected.
 
 ### Changed
 - Renamed to **AI Video Studio** with the new logo: app icon (macOS, Windows), window title, home screen and browser tab. Bundle identifier `com.lcwd.studio` is unchanged, so existing projects, settings and saved AI keys stay where they are.

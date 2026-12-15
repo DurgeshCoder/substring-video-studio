@@ -2,7 +2,7 @@
 
 export type JoinKind = "crossfade" | "dip" | "zoom" | "blur" | "cut";
 export type AnimKind = "none" | "fade" | "slideUp" | "slideLeft" | "slideDown" | "slideRight" | "zoom" | "pop" | "blur";
-export type OverlayKind = "text" | "image";
+export type OverlayKind = "text" | "image" | "video";
 
 export interface Part { id: string; assetId: string; sourceInUs: number; sourceOutUs: number; assetDurationUs: number; speed: number; volume: number }
 export interface Join { kind: JoinKind; durationUs: number }
@@ -50,11 +50,24 @@ export interface Overlay {
   text: string | null;
   imagePath: string | null;
   rasterPath: string | null;
+  /** Video clip source (kind "video" only). */
+  clip?: VideoClipSource | null;
 }
+/** A video clip on a track (B-roll / picture-in-picture); the file is only read. */
+export interface VideoClipSource { path: string; sourceInUs: number; mediaDurationUs: number; volume: number; hasAudio: boolean }
+export interface ClipInfo { path: string; name: string; durationUs: number; width: number; height: number; hasAudio: boolean }
 
-export interface Timeline { parts: Part[]; joins: Join[]; fadeInUs: number; fadeOutUs: number; overlays: Overlay[]; joinPauseUs: number; chapterTitles: Record<string, string>; chapterMarks: ChapterMark[]; tracks: OverlayTrack[] }
-/** Overlay track settings by index (backend timeline/model.rs). */
+export interface Timeline { parts: Part[]; joins: Join[]; fadeInUs: number; fadeOutUs: number; overlays: Overlay[]; joinPauseUs: number; chapterTitles: Record<string, string>; chapterMarks: ChapterMark[]; tracks: OverlayTrack[]; music: MusicClip[] }
+/** Track settings by index (backend timeline/model.rs). Tracks hold overlays, video clips and audio. */
 export interface OverlayTrack { name: string; hidden: boolean; locked: boolean }
+/** Audio clip (music, sound) on a track (backend timeline/model.rs MusicClip). */
+export interface MusicClip {
+  id: string; path: string; name: string;
+  startUs: number; sourceInUs: number; durationUs: number; assetDurationUs: number;
+  volume: number; fadeInUs: number; fadeOutUs: number;
+  track: number;
+}
+export interface MusicInfo { path: string; name: string; durationUs: number }
 export interface ChapterMark { id: string; assetId: string; sourceUs: number; title: string }
 
 /** Chapters on the edited timeline (backend timeline/chapters.rs). */
@@ -62,7 +75,7 @@ export interface Chapter { key: string; startUs: number; endUs: number; title: s
 export interface ChapterView { chapters: Chapter[]; youtubeOk: boolean; notes: string[]; youtubeText: string; totalUs: number }
 
 export interface PartLayout { partId: string; assetId: string; sourceInUs: number; sourceOutUs: number; outStartUs: number; outEndUs: number; speed: number; volume: number; audioLeadFadeUs: number; audioTailFadeUs: number }
-export interface JoinLayout { kind: JoinKind; requestedUs: number; effectiveUs: number; clamped: boolean; outStartUs: number; tightenedUs: number; speechGapUs: number | null }
+export interface JoinLayout { kind: JoinKind; requestedUs: number; effectiveUs: number; clamped: boolean; outStartUs: number; tightenedUs: number; speechGapUs: number | null; flashUs: number }
 export interface FadeLayout { videoUs: number; audioUs: number }
 export interface Layout { totalUs: number; parts: PartLayout[]; joins: JoinLayout[]; fadeIn: FadeLayout; fadeOut: FadeLayout }
 
@@ -176,6 +189,9 @@ export type Op =
   | { type: "duplicatePart"; partId: string; newPartId: string }
   | { type: "setTracks"; tracks: OverlayTrack[] }
   | { type: "removeTrack"; index: number }
+  | { type: "addMusic"; clip: MusicClip }
+  | { type: "updateMusic"; clip: MusicClip }
+  | { type: "removeMusic"; id: string }
   | { type: "setChapterTitle"; key: string; title: string }
   | { type: "setChapterMarks"; marks: ChapterMark[] }
   | { type: "addOverlay"; overlay: Overlay }

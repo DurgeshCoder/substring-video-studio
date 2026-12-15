@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { uid } from "@/lib/utils";
 import { fpsOf, snapToFrame, useEditor } from "@/stores/editor";
 import { removeOverlay } from "@/features/overlays/commit";
+import { removeMusic } from "@/features/music/music";
 import { outputToSource } from "@/features/player/mix";
 
 const MIN_PART_US = 500_000;
@@ -54,6 +55,7 @@ export async function deleteSelection() {
   const sel = s.selection;
   if (!sel) return;
   if (sel.type === "overlay") await removeOverlay(sel.id);
+  else if (sel.type === "music") await removeMusic(sel.id);
   else if (sel.type === "part") {
     if ((s.snapshot?.timeline.parts.length ?? 0) <= 1) {
       toast.warning("A lecture needs at least one part.");

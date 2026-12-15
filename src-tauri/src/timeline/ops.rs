@@ -85,6 +85,15 @@ pub enum Op {
     RemoveTrack {
         index: u32,
     },
+    AddMusic {
+        clip: MusicClip,
+    },
+    UpdateMusic {
+        clip: MusicClip,
+    },
+    RemoveMusic {
+        id: String,
+    },
     AddOverlay {
         overlay: Overlay,
     },
@@ -134,6 +143,9 @@ impl Op {
             Op::DuplicatePart { .. } => "Duplicate part".into(),
             Op::SetTracks { .. } => "Change tracks".into(),
             Op::RemoveTrack { .. } => "Remove track".into(),
+            Op::AddMusic { clip } => format!("Add music {}", clip.name),
+            Op::UpdateMusic { clip } => format!("Edit music {}", clip.name),
+            Op::RemoveMusic { .. } => "Remove music".into(),
             Op::AddOverlay { overlay } => format!("Add {}", overlay.name),
             Op::UpdateOverlay { overlay } => format!("Edit {}", overlay.name),
             Op::RemoveOverlay { .. } => "Remove overlay".into(),
@@ -232,8 +244,62 @@ fn validate_overlay(o: &Overlay) -> AppResult<()> {
         OverlayKind::Image if o.image_path.as_deref().unwrap_or("").is_empty() => {
             Err(AppError::Invalid("Image overlay needs an image file".into()))
         }
+        OverlayKind::Video => validate_clip(o),
+        _ if o.clip.is_some() => Err(AppError::Invalid("Only video overlays carry a clip".into())),
         _ => Ok(()),
     }
+}
+
+fn ext_of(path: &str) -> String {
+    std::path::Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+fn validate_clip(o: &Overlay) -> AppResult<()> {
+    let c = o
+        .clip
+        .as_ref()
+        .ok_or_else(|| AppError::Invalid("Video overlay needs a video file".into()))?;
+    if c.path.is_empty() || !CLIP_VIDEO_EXTS.contains(&ext_of(&c.path).as_str()) {
+        return Err(AppError::Invalid("Video clips must be MP4, MOV, M4V or WebM".into()));
+    }
+    if c.source_in_us < 0 || c.source_in_us + (o.end_us - o.start_us) > c.media_duration_us {
+        return Err(AppError::InvalidRange("Video clip must stay inside its file".into()));
+    }
+    if !c.volume.is_finite() || !(0.0..=MAX_PART_VOLUME).contains(&c.volume) {
+        return Err(AppError::InvalidRange("Clip volume must be 0–200%".into()));
+    }
+    Ok(())
+}
+
+fn validate_music(m: &MusicClip) -> AppResult<()> {
+    let ext = ext_of(&m.path);
+    if m.track as usize >= MAX_TRACKS {
+        return Err(AppError::InvalidRange(format!("At most {MAX_TRACKS} tracks")));
+    }
+    if m.id.is_empty() || m.id.len() > 64 || m.path.is_empty() || !MUSIC_EXTS.contains(&ext.as_str()) {
+        return Err(AppError::Invalid("Music needs an audio file (mp3, m4a, wav, …)".into()));
+    }
+    if m.name.chars().count() > 200 {
+        return Err(AppError::Invalid("Music name is too long".into()));
+    }
+    if m.start_us < 0 || m.source_in_us < 0 || m.duration_us < MIN_MUSIC_US || m.source_in_us + m.duration_us > m.asset_duration_us {
+        return Err(AppError::InvalidRange(
+            "Music range must stay inside the file and be at least 0.2 s".into(),
+        ));
+    }
+    if !(0.0..=MAX_PART_VOLUME).contains(&m.volume) || !m.volume.is_finite() {
+        return Err(AppError::InvalidRange("Music volume must be 0–200%".into()));
+    }
+    if !(0..=MAX_MUSIC_FADE_US).contains(&m.fade_in_us)
+        || !(0..=MAX_MUSIC_FADE_US).contains(&m.fade_out_us)
+        || m.fade_in_us + m.fade_out_us > m.duration_us
+    {
+        return Err(AppError::InvalidRange("Music fades must be 0–10 s and fit in the clip".into()));
+    }
+    Ok(())
 }
 
 pub fn apply(t: &Timeline, op: &Op) -> AppResult<Timeline> {
@@ -469,18 +535,57 @@ pub fn apply(t: &Timeline, op: &Op) -> AppResult<Timeline> {
             n.tracks = clean;
         }
         Op::RemoveTrack { index } => {
-            if n.overlays.iter().any(|o| o.track == *index) {
+            if n.overlays.iter().any(|o| o.track == *index) || n.music.iter().any(|m| m.track == *index) {
                 return Err(AppError::Invalid("Only an empty track can be removed".into()));
             }
-            let used = n.overlays.iter().map(|o| o.track as usize + 1).max().unwrap_or(0);
+            let used = n
+                .overlays
+                .iter()
+                .map(|o| o.track)
+                .chain(n.music.iter().map(|m| m.track))
+                .map(|t| t as usize + 1)
+                .max()
+                .unwrap_or(0);
             if (*index as usize) >= n.tracks.len().max(used) {
                 return Err(AppError::NotFound("Track not found".into()));
             }
             for o in n.overlays.iter_mut().filter(|o| o.track > *index) {
                 o.track -= 1;
             }
+            for m in n.music.iter_mut().filter(|m| m.track > *index) {
+                m.track -= 1;
+            }
             if (*index as usize) < n.tracks.len() {
                 n.tracks.remove(*index as usize);
+            }
+        }
+        Op::AddMusic { clip } => {
+            validate_music(clip)?;
+            if n.music.len() >= MAX_MUSIC_CLIPS {
+                return Err(AppError::Invalid(format!("At most {MAX_MUSIC_CLIPS} music clips")));
+            }
+            if n.music.iter().any(|m| m.id == clip.id) {
+                return Err(AppError::Invalid("Duplicate music id".into()));
+            }
+            n.music.push(clip.clone());
+        }
+        Op::UpdateMusic { clip } => {
+            validate_music(clip)?;
+            let slot = n
+                .music
+                .iter_mut()
+                .find(|m| m.id == clip.id)
+                .ok_or_else(|| AppError::NotFound("Music clip not found".into()))?;
+            if slot.path != clip.path {
+                return Err(AppError::Invalid("A music clip cannot change its file".into()));
+            }
+            *slot = clip.clone();
+        }
+        Op::RemoveMusic { id } => {
+            let before = n.music.len();
+            n.music.retain(|m| &m.id != id);
+            if n.music.len() == before {
+                return Err(AppError::NotFound("Music clip not found".into()));
             }
         }
         Op::AddOverlay { overlay } => {
@@ -629,6 +734,7 @@ mod tests {
             text: Some("x".into()),
             image_path: None,
             raster_path: None,
+            clip: None,
         }
     }
 
@@ -724,6 +830,154 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn music(id: &str) -> MusicClip {
+        MusicClip {
+            id: id.into(),
+            path: "/m/bed.mp3".into(),
+            name: "bed".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 30_000_000,
+            asset_duration_us: 60_000_000,
+            volume: 0.2,
+            fade_in_us: 1_000_000,
+            fade_out_us: 2_000_000,
+            track: 0,
+        }
+    }
+
+    #[test]
+    fn music_clips_are_validated_and_keep_their_file() {
+        let t = apply(&base(), &Op::AddMusic { clip: music("m1") }).unwrap();
+        assert_eq!(t.music.len(), 1);
+        assert!(apply(&t, &Op::AddMusic { clip: music("m1") }).is_err(), "duplicate id");
+        let bad_ext = MusicClip {
+            path: "/m/movie.mkv".into(),
+            ..music("m2")
+        };
+        assert!(apply(&t, &Op::AddMusic { clip: bad_ext }).is_err());
+        let past_end = MusicClip {
+            source_in_us: 40_000_000,
+            ..music("m2")
+        };
+        assert!(apply(&t, &Op::AddMusic { clip: past_end }).is_err());
+        let loud = MusicClip {
+            volume: 3.0,
+            ..music("m2")
+        };
+        assert!(apply(&t, &Op::AddMusic { clip: loud }).is_err());
+        let fades = MusicClip {
+            fade_in_us: 20_000_000,
+            fade_out_us: 20_000_000,
+            ..music("m2")
+        };
+        assert!(apply(&t, &Op::AddMusic { clip: fades }).is_err());
+        let moved = apply(
+            &t,
+            &Op::UpdateMusic {
+                clip: MusicClip {
+                    start_us: 5_000_000,
+                    ..music("m1")
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(moved.music[0].start_us, 5_000_000);
+        let swapped = MusicClip {
+            path: "/m/other.mp3".into(),
+            ..music("m1")
+        };
+        assert!(apply(&t, &Op::UpdateMusic { clip: swapped }).is_err());
+        assert!(apply(&t, &Op::RemoveMusic { id: "m1".into() }).unwrap().music.is_empty());
+        assert!(apply(&t, &Op::RemoveMusic { id: "nope".into() }).is_err());
+    }
+
+    fn clip_on(track: u32, id: &str) -> Overlay {
+        Overlay {
+            kind: OverlayKind::Video,
+            text: None,
+            clip: Some(VideoClipSource {
+                path: "/clips/broll.mp4".into(),
+                source_in_us: 1_000_000,
+                media_duration_us: 5_000_000,
+                volume: 0.0,
+                has_audio: true,
+            }),
+            ..overlay_on(track, id)
+        }
+    }
+
+    #[test]
+    fn any_track_holds_video_clips_and_audio_and_keeps_them_on_removal() {
+        let mut t = apply(&base(), &Op::AddOverlay { overlay: clip_on(1, "v") }).unwrap();
+        // Clip must stay inside its file, be a supported video, and have sane gain.
+        let long = Overlay {
+            end_us: 4_500_000,
+            ..clip_on(1, "v2")
+        };
+        assert!(apply(&t, &Op::AddOverlay { overlay: long }).is_err());
+        let mkv = clip_on(1, "v3");
+        let mkv = Overlay {
+            clip: Some(VideoClipSource {
+                path: "/clips/rec.mkv".into(),
+                ..mkv.clip.clone().unwrap()
+            }),
+            ..mkv
+        };
+        assert!(apply(&t, &Op::AddOverlay { overlay: mkv }).is_err());
+        let loud = clip_on(1, "v4");
+        let loud = Overlay {
+            clip: Some(VideoClipSource {
+                volume: 3.0,
+                ..loud.clip.clone().unwrap()
+            }),
+            ..loud
+        };
+        assert!(apply(&t, &Op::AddOverlay { overlay: loud }).is_err());
+        let fake = Overlay {
+            clip: clip_on(0, "x").clip,
+            ..overlay_on(0, "v5")
+        };
+        assert!(apply(&t, &Op::AddOverlay { overlay: fake }).is_err(), "text overlay with a clip");
+        assert!(
+            apply(
+                &t,
+                &Op::AddOverlay {
+                    overlay: Overlay {
+                        clip: None,
+                        ..clip_on(0, "v6")
+                    }
+                }
+            )
+            .is_err()
+        );
+
+        // Audio on track 2 next to nothing else; track 0 stays empty.
+        t = apply(
+            &t,
+            &Op::AddMusic {
+                clip: MusicClip { track: 2, ..music("m") },
+            },
+        )
+        .unwrap();
+        assert!(
+            apply(
+                &t,
+                &Op::AddMusic {
+                    clip: MusicClip {
+                        track: MAX_TRACKS as u32,
+                        ..music("m2")
+                    },
+                },
+            )
+            .is_err()
+        );
+        assert!(apply(&t, &Op::RemoveTrack { index: 2 }).is_err(), "audio keeps its track");
+        t = apply(&t, &Op::RemoveTrack { index: 0 }).unwrap();
+        assert_eq!(t.overlays[0].track, 0, "video clip moved down with its track");
+        assert_eq!(t.music[0].track, 1, "audio moved down with its track");
     }
 
     #[test]

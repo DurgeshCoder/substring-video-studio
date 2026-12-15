@@ -4,7 +4,7 @@
 use super::loudness::{self, LoudnessMeasure, LoudnessTarget};
 use crate::error::{AppError, AppResult};
 use crate::media::probe::MediaInfo;
-use crate::timeline::{AnimKind, JoinKind, Layout, Overlay, Timeline};
+use crate::timeline::{AnimKind, JoinKind, Layout, Overlay, OverlayKind, Timeline};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -412,6 +412,15 @@ pub fn compile(
         if p.audio_tail_fade_us > 0 {
             let _ = write!(env, ",afade=t=out:st={}:d={}", s(r - p.audio_tail_fade_us), s(p.audio_tail_fade_us));
         }
+        // In-place dip at joins that could not overlap (mirrored in preview mixAt).
+        let mut vfade = String::new();
+        if let Some(jl) = i.checked_sub(1).and_then(|k| l.joins.get(k)).filter(|j| j.flash_us > 0) {
+            let _ = write!(vfade, ",fade=t=in:st=0:d={}:color=black", s(jl.flash_us / 2));
+        }
+        if let Some(jl) = l.joins.get(i).filter(|j| j.flash_us > 0) {
+            let h = jl.flash_us / 2;
+            let _ = write!(vfade, ",fade=t=out:st={}:d={}:color=black", s(r - h), s(h));
+        }
         inputs.extend([
             "-ss".into(),
             s(p.source_in_us),
@@ -422,7 +431,7 @@ pub fn compile(
         ]);
         let _ = writeln!(
             f,
-            "[{i}:v:0]setpts=PTS-STARTPTS{vspeed},fps={fps_expr},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,trim=duration={},settb=AVTB[v{i}];",
+            "[{i}:v:0]setpts=PTS-STARTPTS{vspeed},fps={fps_expr},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,trim=duration={}{vfade},settb=AVTB[v{i}];",
             s(r)
         );
         match a.info.audio.get(audio_index.min(a.info.audio.len().saturating_sub(1))) {
@@ -532,36 +541,59 @@ pub fn compile(
 
     // Overlays (sorted by track = z-order).
     // Hidden tracks are left out (Timeline::tracks).
-    let hidden = |o: &Overlay| t.tracks.get(o.track as usize).is_some_and(|tr| tr.hidden);
-    let mut ovs: Vec<&Overlay> = t.overlays.iter().filter(|o| o.start_us < total && !hidden(o)).collect();
+    let track_hidden = |track: u32| t.tracks.get(track as usize).is_some_and(|tr| tr.hidden);
+    let mut ovs: Vec<&Overlay> = t.overlays.iter().filter(|o| o.start_us < total && !track_hidden(o.track)).collect();
     ovs.sort_by_key(|o| o.track);
     let mut base = "vbase".to_string();
+    // Audio of video clips that is mixed in: (input index, overlay).
+    let mut clip_audio: Vec<(usize, &Overlay)> = Vec::new();
     for (k, o) in ovs.iter().enumerate() {
-        let raster = o.raster_path.as_deref().filter(|p| !p.is_empty()).ok_or_else(|| {
-            AppError::Invalid(format!(
-                "Overlay \"{}\" has not been rendered yet — select it once and retry",
-                o.name
-            ))
-        })?;
         let idx = t.parts.len() + k;
-        inputs.extend([
-            "-loop".into(),
-            "1".into(),
-            "-framerate".into(),
-            fps_expr.clone(),
-            "-t".into(),
-            s(total),
-            "-i".into(),
-            raster.to_string(),
-        ]);
+        let end = o.end_us.min(total);
+        // Frames of a video clip are placed at output time; stills loop.
+        let mut source = String::new();
+        if o.kind == OverlayKind::Video {
+            let c = o
+                .clip
+                .as_ref()
+                .ok_or_else(|| AppError::Invalid(format!("Video clip \"{}\" has no file", o.name)))?;
+            inputs.extend([
+                "-ss".into(),
+                s(c.source_in_us),
+                "-t".into(),
+                s(end - o.start_us),
+                "-i".into(),
+                c.path.clone(),
+            ]);
+            let _ = write!(source, "setpts=PTS-STARTPTS+{}/TB,fps={fps_expr},", s(o.start_us));
+            if c.has_audio && c.volume > 0.0 {
+                clip_audio.push((idx, o));
+            }
+        } else {
+            let raster = o.raster_path.as_deref().filter(|p| !p.is_empty()).ok_or_else(|| {
+                AppError::Invalid(format!(
+                    "Overlay \"{}\" has not been rendered yet — select it once and retry",
+                    o.name
+                ))
+            })?;
+            inputs.extend([
+                "-loop".into(),
+                "1".into(),
+                "-framerate".into(),
+                fps_expr.clone(),
+                "-t".into(),
+                s(total),
+                "-i".into(),
+                raster.to_string(),
+            ]);
+        }
         let pw = even(o.w * w as f64);
         let ph = even(o.h * h as f64);
-        let end = o.end_us.min(total);
         let out_start = end - o.anim_out.duration_us;
         let has_in = |k: AnimKind| o.anim_in.kind == k && o.anim_in.duration_us > 0;
         let has_out = |k: AnimKind| o.anim_out.kind == k && o.anim_out.duration_us > 0;
         let zoom = has_in(AnimKind::Zoom) || has_out(AnimKind::Zoom) || has_in(AnimKind::Pop) || has_out(AnimKind::Pop);
-        let mut chain = vec!["format=rgba".to_string()];
+        let mut chain = vec![format!("{source}format=rgba")];
         if zoom {
             let sc = zoom_scale_expr(o, end);
             chain.push(format!("scale=w='max(2,{pw}*{sc})':h='max(2,{ph}*{sc})':eval=frame"));
@@ -646,6 +678,73 @@ pub fn compile(
         base = out;
     }
 
+    // Background music: its own inputs, placed at output time, mixed under the
+    // (already normalized) lecture audio; follows the lecture fades.
+    let mut alabel = "abase".to_string();
+    let mut music = Vec::new();
+    // Lecture audio fades, applied to every extra audio source as well.
+    let mut lecture_fades = String::new();
+    if l.fade_in.audio_us > 0 {
+        let _ = write!(lecture_fades, ",afade=t=in:st=0:d={}", s(l.fade_in.audio_us));
+    }
+    if l.fade_out.audio_us > 0 {
+        let _ = write!(
+            lecture_fades,
+            ",afade=t=out:st={}:d={}",
+            s(total - l.fade_out.audio_us),
+            s(l.fade_out.audio_us)
+        );
+    }
+    for (idx, o) in &clip_audio {
+        let c = o.clip.as_ref().expect("video clip");
+        let dur = o.end_us.min(total) - o.start_us;
+        let label = format!("mu{}", music.len());
+        let _ = writeln!(
+            f,
+            "[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={},volume={:.4},adelay={}:all=1{lecture_fades}[{label}];",
+            s(dur),
+            c.volume.clamp(0.0, 2.0),
+            o.start_us / 1000
+        );
+        music.push(label);
+    }
+    for m in &t.music {
+        let dur = m.duration_us.min(total - m.start_us);
+        if m.start_us >= total || dur < crate::timeline::MIN_MUSIC_US || track_hidden(m.track) {
+            continue;
+        }
+        let idx = inputs.iter().filter(|a| *a == "-i").count();
+        inputs.extend(["-ss".into(), s(m.source_in_us), "-t".into(), s(dur), "-i".into(), m.path.clone()]);
+        let mut chain = format!(
+            "[{idx}:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={},volume={:.4}",
+            s(dur),
+            m.volume.clamp(0.0, 2.0)
+        );
+        let fi = m.fade_in_us.min(dur);
+        let fo = m.fade_out_us.min(dur - fi);
+        if fi > 0 {
+            let _ = write!(chain, ",afade=t=in:st=0:d={}", s(fi));
+        }
+        if fo > 0 {
+            let _ = write!(chain, ",afade=t=out:st={}:d={}", s(dur - fo), s(fo));
+        }
+        let delay_ms = m.start_us / 1000;
+        let _ = write!(chain, ",adelay={delay_ms}:all=1{lecture_fades}");
+        let label = format!("mu{}", music.len());
+        let _ = writeln!(f, "{chain}[{label}];");
+        music.push(label);
+    }
+    if !music.is_empty() {
+        let ins: String = music.iter().map(|m| format!("[{m}]")).collect();
+        // normalize=0 keeps the lecture at its level; the limiter only catches peaks above −1 dBTP.
+        let _ = writeln!(
+            f,
+            "[abase]{ins}amix=inputs={}:duration=first:normalize=0:dropout_transition=0,alimiter=limit=0.891:level=0[amusic];",
+            music.len() + 1
+        );
+        alabel = "amusic".into();
+    }
+
     // Optional in/out range.
     let mut expected = total;
     let (vt, at) = if es.range == "inout" {
@@ -663,7 +762,7 @@ pub fn compile(
         ("null".into(), "anull".into())
     };
     let _ = writeln!(f, "[{base}]{vt}[vout];");
-    let _ = write!(f, "[abase]{at}[aout]");
+    let _ = write!(f, "[{alabel}]{at}[aout]");
 
     let codec_args = codec_args(es, w, h, fn_ as f64 / fd as f64, has_vt, has_hevc_vt, &mut notes)?;
     Ok(Compiled {
@@ -800,6 +899,22 @@ mod tests {
     }
 
     #[test]
+    fn transition_without_room_renders_as_in_place_dip() {
+        let (t, _, a) = setup(JoinKind::Crossfade);
+        // No speech evidence: the crossfade cannot overlap, so it dips in place.
+        let l = compute_layout(&t, &HashMap::new());
+        assert_eq!(l.joins[0].flash_us, 400_000);
+        let c = compile(&t, &l, &a, 0, &ExportSettings::default(), true, true).unwrap();
+        assert!(!c.filter.contains("xfade"));
+        assert!(
+            c.filter
+                .contains("trim=duration=8.000000,fade=t=out:st=7.800000:d=0.200000:color=black")
+        );
+        assert!(c.filter.contains("trim=duration=9.000000,fade=t=in:st=0:d=0.200000:color=black"));
+        assert_eq!(c.expected_us, 17_000_000, "no time removed");
+    }
+
+    #[test]
     fn crossfade_graph_offsets_match_layout() {
         let (t, l, a) = setup(JoinKind::Crossfade);
         let c = compile(&t, &l, &a, 0, &ExportSettings::default(), true, true).unwrap();
@@ -855,6 +970,7 @@ mod tests {
             text: Some("Bean Scopes".into()),
             image_path: None,
             raster_path: None,
+            clip: None,
         };
         t.overlays.push(o.clone());
         let l = compute_layout(&t, &HashMap::new());
@@ -895,6 +1011,7 @@ mod tests {
             text: Some(id.into()),
             image_path: None,
             raster_path: Some(format!("/tmp/{id}.png")),
+            clip: None,
         };
         t.overlays.push(mk("shown", 0, AnimKind::Pop, AnimKind::SlideDown));
         t.overlays.push(mk("hidden", 1, AnimKind::SlideRight, AnimKind::Fade));
@@ -917,6 +1034,127 @@ mod tests {
         // Slide down on the way out: y grows.
         assert!(c.filter.contains("+pow(clip((t-2.500000)/0.500000,0,1),3)*54"));
         assert!(c.filter.contains(",volume=0.5000"));
+    }
+
+    #[test]
+    fn video_clips_play_at_output_time_with_their_audio_and_hidden_tracks_stay_out() {
+        let (mut t, _, a) = setup(JoinKind::Cut);
+        let clip = |id: &str, track: u32, volume: f64| Overlay {
+            id: id.into(),
+            kind: OverlayKind::Video,
+            name: id.into(),
+            track,
+            start_us: 2_000_000,
+            end_us: 5_000_000,
+            x: 0.6,
+            y: 0.6,
+            w: 0.3,
+            h: 0.3,
+            opacity: 1.0,
+            anim_in: Anim {
+                kind: AnimKind::Fade,
+                duration_us: 300_000,
+            },
+            anim_out: Anim {
+                kind: AnimKind::None,
+                duration_us: 0,
+            },
+            style: serde_json::json!({}),
+            text: None,
+            image_path: None,
+            raster_path: None,
+            clip: Some(crate::timeline::VideoClipSource {
+                path: format!("/clips/{id}.mp4"),
+                source_in_us: 10_000_000,
+                media_duration_us: 60_000_000,
+                volume,
+                has_audio: true,
+            }),
+        };
+        t.overlays.push(clip("broll", 0, 0.5));
+        t.overlays.push(clip("muted", 0, 0.0));
+        t.overlays.push(clip("gone", 1, 1.0));
+        t.music.push(crate::timeline::MusicClip {
+            id: "m".into(),
+            path: "/music/hidden.mp3".into(),
+            name: "hidden.mp3".into(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 3_000_000,
+            asset_duration_us: 3_000_000,
+            volume: 0.2,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            track: 1,
+        });
+        t.tracks = vec![
+            crate::timeline::OverlayTrack::default(),
+            crate::timeline::OverlayTrack {
+                name: "off".into(),
+                hidden: true,
+                locked: false,
+            },
+        ];
+        let l = compute_layout(&t, &HashMap::new());
+        let c = compile(&t, &l, &a, 0, &ExportSettings::default(), true, true).unwrap();
+        let i = c.input_args.iter().position(|x| x == "/clips/broll.mp4").unwrap();
+        assert_eq!(&c.input_args[i - 5..i], ["-ss", "10.000000", "-t", "3.000000", "-i"]);
+        assert!(!c.input_args.iter().any(|x| x == "/clips/gone.mp4"), "hidden track exported");
+        assert!(
+            !c.input_args.iter().any(|x| x == "/music/hidden.mp3"),
+            "hidden track audio exported"
+        );
+        // Frames are placed at output time and animated like any overlay.
+        assert!(c.filter.contains("setpts=PTS-STARTPTS+2.000000/TB,fps="));
+        assert!(c.filter.contains("fade=t=in:st=2.000000:d=0.300000:alpha=1"));
+        // Only the clip with volume > 0 is heard, delayed to its start.
+        assert!(c.filter.contains(&format!("[{}:a:0]asetpts", t.parts.len())));
+        assert!(c.filter.contains("volume=0.5000,adelay=2000:all=1"));
+        assert!(!c.filter.contains(&format!("[{}:a:0]", t.parts.len() + 1)), "muted clip mixed");
+        assert!(c.filter.contains("amix=inputs=2"));
+    }
+
+    #[test]
+    fn music_is_placed_faded_and_mixed_under_the_lecture() {
+        let (mut t, _, a) = setup(JoinKind::Cut);
+        let l0 = compute_layout(&t, &HashMap::new());
+        let total = l0.total_us;
+        t.music.push(crate::timeline::MusicClip {
+            id: "m1".into(),
+            path: "/music/bed.mp3".into(),
+            name: "bed.mp3".into(),
+            start_us: 2_000_000,
+            source_in_us: 5_000_000,
+            duration_us: total * 2, // longer than the lecture: clamped
+            asset_duration_us: total * 3,
+            volume: 0.2,
+            fade_in_us: 1_000_000,
+            fade_out_us: 2_000_000,
+            track: 0,
+        });
+        let l = compute_layout(&t, &HashMap::new());
+        let c = compile(&t, &l, &a, 0, &ExportSettings::default(), true, true).unwrap();
+        let i = c.input_args.iter().position(|x| x == "/music/bed.mp3").unwrap();
+        assert_eq!(c.input_args[i - 5], "-ss");
+        assert_eq!(c.input_args[i - 4], "5.000000");
+        assert_eq!(c.input_args[i - 2], s(total - 2_000_000), "clamped to the lecture end");
+        assert!(c.filter.contains("volume=0.2000,afade=t=in:st=0:d=1.000000"));
+        assert!(c.filter.contains("adelay=2000:all=1"));
+        assert!(c.filter.contains("amix=inputs=2:duration=first:normalize=0"));
+        assert!(c.filter.contains("[amusic]anull[aout]"));
+        // Without music the lecture audio goes straight out.
+        t.music.clear();
+        let c2 = compile(
+            &t,
+            &compute_layout(&t, &HashMap::new()),
+            &a,
+            0,
+            &ExportSettings::default(),
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(c2.filter.contains("[abase]anull[aout]") && !c2.filter.contains("amix"));
     }
 
     #[test]

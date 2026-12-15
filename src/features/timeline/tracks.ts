@@ -8,7 +8,7 @@ export const MAX_TRACKS = 12;
 /** Tracks shown: every named track, every used track, at least one. */
 export function trackCount(t: Timeline | undefined): number {
   if (!t) return 1;
-  const used = t.overlays.reduce((m, o) => Math.max(m, o.track + 1), 0);
+  const used = [...t.overlays.map((o) => o.track), ...(t.music ?? []).map((m) => m.track)].reduce((m, k) => Math.max(m, k + 1), 0);
   return Math.min(MAX_TRACKS, Math.max(1, t.tracks?.length ?? 0, used));
 }
 
@@ -35,7 +35,7 @@ export async function addTrack() {
   if (!t) return;
   const n = trackCount(t);
   if (n >= MAX_TRACKS) {
-    toast.warning(`At most ${MAX_TRACKS} overlay tracks.`);
+    toast.warning(`At most ${MAX_TRACKS} tracks.`);
     return;
   }
   await useEditor.getState().edit({ type: "setTracks", tracks: [...filled(t, n), { name: "", hidden: false, locked: false }] });
@@ -44,8 +44,8 @@ export async function addTrack() {
 export async function removeTrack(i: number) {
   const t = useEditor.getState().snapshot?.timeline;
   if (!t) return;
-  if (t.overlays.some((o) => o.track === i)) {
-    toast.warning("Move or delete this track's overlays first.");
+  if (t.overlays.some((o) => o.track === i) || (t.music ?? []).some((m) => m.track === i)) {
+    toast.warning("Move or delete this track's clips first.");
     return;
   }
   // Make sure the backend knows about this track before removing it.

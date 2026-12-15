@@ -457,6 +457,7 @@ fn synthetic_speed_zoom_blur_export() {
         text: Some("x".into()),
         image_path: None,
         raster_path: Some(png.display().to_string()),
+        clip: None,
     };
     t = timeline::apply(
         &t,
@@ -662,4 +663,342 @@ fn real_lecture_12() {
     let after: Vec<String> = files.iter().map(|f| sha(f)).collect();
     assert_eq!(before, after, "source recordings must be byte-identical");
     eprintln!("SOURCES UNCHANGED (sha256 verified)");
+}
+
+fn mean_volume_db(tools: &tools::Tools, p: &Path) -> f64 {
+    let out = Command::new(&tools.ffmpeg)
+        .args(["-v", "info", "-i"])
+        .arg(p)
+        .args(["-af", "volumedetect", "-f", "null", "-"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    let line = err.lines().find(|l| l.contains("mean_volume:")).expect("volumedetect output");
+    line.split("mean_volume:")
+        .nth(1)
+        .unwrap()
+        .trim()
+        .trim_end_matches(" dB")
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn synthetic_music_part_volume_and_new_animations_export() {
+    let Ok(tools) = tools::resolve(None, None) else {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let ts = TrimSettings::default();
+    let mut analyzed = Vec::new();
+    for (k, f) in [440u32, 660].iter().enumerate() {
+        let p = dir.path().join(format!("p{k}.mp4"));
+        make_clip(&tools, &p, 1.0, 4.0, 1.0, *f);
+        let (info, a) = analyze(&tools, &p, &ts);
+        analyzed.push((format!("a{k}"), p, info, a));
+    }
+    let items: Vec<(String, &probe::MediaInfo, &edge::EdgeAnalysis)> = analyzed.iter().map(|(id, _, i, a)| (id.clone(), i, a)).collect();
+    let (mut t, sp) = build_timeline(
+        &items,
+        Join {
+            kind: JoinKind::Crossfade,
+            duration_us: 400_000,
+        },
+    );
+    let first = t.parts[0].id.clone();
+    t = timeline::apply(
+        &t,
+        &Op::SetPartVolume {
+            part_id: first.clone(),
+            volume: 0.5,
+        },
+    )
+    .unwrap();
+    t = timeline::apply(
+        &t,
+        &Op::DuplicatePart {
+            part_id: first,
+            new_part_id: "dup".into(),
+        },
+    )
+    .unwrap();
+    // Music file: a quiet 220 Hz tone as WAV (read-only input).
+    let wav = dir.path().join("bed.wav");
+    let st = Command::new(&tools.ffmpeg)
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=220:d=30", "-ac", "2"])
+        .arg(&wav)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let music_len = timeline::MusicClip {
+        id: "m".into(),
+        path: wav.display().to_string(),
+        name: "bed.wav".into(),
+        start_us: 500_000,
+        source_in_us: 1_000_000,
+        duration_us: 25_000_000,
+        asset_duration_us: 30_000_000,
+        volume: 0.3,
+        fade_in_us: 1_000_000,
+        fade_out_us: 1_000_000,
+        track: 0,
+    };
+    let png = dir.path().join("ov.png");
+    let st = Command::new(&tools.ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=white@0.8:s=200x60,format=rgba",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&png)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let ov = |id: &str, a: AnimKind, b: AnimKind, s0: i64| Overlay {
+        id: id.into(),
+        kind: OverlayKind::Text,
+        name: id.into(),
+        track: 0,
+        start_us: s0,
+        end_us: s0 + 2_000_000,
+        x: 0.1,
+        y: 0.1,
+        w: 0.4,
+        h: 0.15,
+        opacity: 1.0,
+        anim_in: Anim {
+            kind: a,
+            duration_us: 400_000,
+        },
+        anim_out: Anim {
+            kind: b,
+            duration_us: 300_000,
+        },
+        style: serde_json::json!({}),
+        text: Some("x".into()),
+        image_path: None,
+        raster_path: Some(png.display().to_string()),
+        clip: None,
+    };
+    t = timeline::apply(
+        &t,
+        &Op::AddOverlay {
+            overlay: ov("p", AnimKind::Pop, AnimKind::SlideDown, 500_000),
+        },
+    )
+    .unwrap();
+    t = timeline::apply(
+        &t,
+        &Op::AddOverlay {
+            overlay: ov("r", AnimKind::SlideRight, AnimKind::Pop, 3_000_000),
+        },
+    )
+    .unwrap();
+    let assets: HashMap<String, compile::AssetRef> = analyzed
+        .iter()
+        .map(|(id, p, info, _)| {
+            (
+                id.clone(),
+                compile::AssetRef {
+                    path: p.clone(),
+                    info: info.clone(),
+                },
+            )
+        })
+        .collect();
+    let es = compile::ExportSettings {
+        encoder: "software".into(),
+        quality: "small".into(),
+        ..Default::default()
+    };
+
+    // Without music first, then with it: the music must be audible and the export valid.
+    let layout = timeline::compute_layout(&t, &sp);
+    let dry = compile::compile(&t, &layout, &assets, 0, &es, false, false).unwrap();
+    let out_dry = dir.path().join("dry.mp4");
+    assert!(render_and_validate(&tools, &dry, &out_dry, true).ok);
+    t = timeline::apply(&t, &Op::AddMusic { clip: music_len }).unwrap();
+    let layout = timeline::compute_layout(&t, &sp);
+    let c = compile::compile(&t, &layout, &assets, 0, &es, false, false).unwrap();
+    for needle in ["volume=0.5000", "amix=inputs=2", "adelay=500:all=1", "2.70158", "eval=frame"] {
+        assert!(c.filter.contains(needle), "missing {needle}");
+    }
+    let out = dir.path().join("music.mp4");
+    let v = render_and_validate(&tools, &c, &out, true);
+    assert!(v.ok, "{:?}", v.problems);
+    assert!(
+        (v.audio_duration_us - c.expected_us).abs() < 60_000,
+        "music must not lengthen the audio"
+    );
+    let (d0, d1) = (mean_volume_db(&tools, &out_dry), mean_volume_db(&tools, &out));
+    eprintln!(
+        "music export: expected {:.3}s, video {:.3}s, audio {:.3}s; mean volume {d0:.1} dB → {d1:.1} dB with music",
+        c.expected_us as f64 / 1e6,
+        v.video_duration_us as f64 / 1e6,
+        v.audio_duration_us as f64 / 1e6
+    );
+    assert!(d1 > d0 + 0.5, "music should be audible in the mix");
+    // The music file is an input only.
+    assert!(wav.exists());
+}
+
+/// One RGB frame of `p` at `t_s`, scaled to 64×36.
+fn frame_rgb(tools: &tools::Tools, p: &Path, t_s: f64) -> Vec<u8> {
+    let out = Command::new(&tools.ffmpeg)
+        .args(["-v", "error", "-ss", &format!("{t_s:.3}"), "-i"])
+        .arg(p)
+        .args(["-frames:v", "1", "-vf", "scale=64:36", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout.len(), 64 * 36 * 3);
+    out.stdout
+}
+
+#[test]
+fn synthetic_video_clip_on_a_track_and_in_place_dip_export() {
+    let Ok(tools) = tools::resolve(None, None) else {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let ts = TrimSettings::default();
+    let mut analyzed = Vec::new();
+    for (k, f) in [440u32, 660].iter().enumerate() {
+        let p = dir.path().join(format!("p{k}.mp4"));
+        make_clip(&tools, &p, 1.0, 4.0, 1.0, *f);
+        let (info, a) = analyze(&tools, &p, &ts);
+        analyzed.push((format!("a{k}"), p, info, a));
+    }
+    let items: Vec<(String, &probe::MediaInfo, &edge::EdgeAnalysis)> = analyzed.iter().map(|(id, _, i, a)| (id.clone(), i, a)).collect();
+    let (t, _) = build_timeline(
+        &items,
+        Join {
+            kind: JoinKind::Zoom,
+            duration_us: 600_000,
+        },
+    );
+    // A solid red B-roll clip with a loud 1 kHz tone (read-only input).
+    let clip_path = dir.path().join("broll.mp4");
+    let st = Command::new(&tools.ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=320x180:r=30:d=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=1000:d=4",
+        ])
+        .args([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(&clip_path)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let info = probe::probe(&tools, &clip_path).unwrap();
+    let clip = Overlay {
+        id: "v".into(),
+        kind: OverlayKind::Video,
+        name: "broll.mp4".into(),
+        track: 1,
+        start_us: 1_000_000,
+        end_us: 3_000_000,
+        x: 0.6,
+        y: 0.6,
+        w: 0.3,
+        h: 0.3,
+        opacity: 1.0,
+        anim_in: Anim {
+            kind: AnimKind::None,
+            duration_us: 0,
+        },
+        anim_out: Anim {
+            kind: AnimKind::None,
+            duration_us: 0,
+        },
+        style: serde_json::json!({}),
+        text: None,
+        image_path: None,
+        raster_path: None,
+        clip: Some(timeline::VideoClipSource {
+            path: clip_path.display().to_string(),
+            source_in_us: 500_000,
+            media_duration_us: info.duration_us,
+            volume: 1.0,
+            has_audio: !info.audio.is_empty(),
+        }),
+    };
+    let t = timeline::apply(&t, &Op::AddOverlay { overlay: clip }).unwrap();
+    let assets: HashMap<String, compile::AssetRef> = analyzed
+        .iter()
+        .map(|(id, p, info, _)| {
+            (
+                id.clone(),
+                compile::AssetRef {
+                    path: p.clone(),
+                    info: info.clone(),
+                },
+            )
+        })
+        .collect();
+    let es = compile::ExportSettings {
+        encoder: "software".into(),
+        quality: "small".into(),
+        ..Default::default()
+    };
+    // No speech evidence: the zoom cannot overlap, so it dips through black in place.
+    let layout = timeline::compute_layout(&t, &HashMap::new());
+    assert_eq!(layout.joins[0].effective_us, 0);
+    assert_eq!(layout.joins[0].flash_us, 400_000);
+    let c = compile::compile(&t, &layout, &assets, 0, &es, false, false).unwrap();
+    let out = dir.path().join("clip.mp4");
+    let v = render_and_validate(&tools, &c, &out, true);
+    assert!(v.ok, "{:?}", v.problems);
+    assert_eq!(c.expected_us, layout.total_us);
+
+    // Picture-in-picture box (x 0.6–0.9, y 0.6–0.9) → pixel (48, 27) of 64×36.
+    let px = |f: &[u8], x: usize, y: usize| {
+        let i = (y * 64 + x) * 3;
+        (f[i], f[i + 1], f[i + 2])
+    };
+    let red = |p: (u8, u8, u8)| p.0 > 180 && p.1 < 70 && p.2 < 70;
+    let during = frame_rgb(&tools, &out, 2.0);
+    let before = frame_rgb(&tools, &out, 0.5);
+    let after = frame_rgb(&tools, &out, 3.5);
+    assert!(red(px(&during, 48, 27)), "clip visible at 2.0 s: {:?}", px(&during, 48, 27));
+    assert!(!red(px(&before, 48, 27)) && !red(px(&after, 48, 27)), "clip only inside its time");
+    // The in-place dip: black at the cut, picture 0.3 s away.
+    let cut_s = layout.parts[1].out_start_us as f64 / 1e6;
+    let mean = |f: &[u8]| f.iter().map(|&b| b as f64).sum::<f64>() / f.len() as f64;
+    let (at_cut, near) = (mean(&frame_rgb(&tools, &out, cut_s)), mean(&frame_rgb(&tools, &out, cut_s + 0.3)));
+    eprintln!(
+        "clip export: {:.3}s; PiP during {:?}; dip mean luma at cut {at_cut:.1}, +0.3 s {near:.1}",
+        v.video_duration_us as f64 / 1e6,
+        px(&during, 48, 27)
+    );
+    assert!(at_cut < 25.0 && near > 60.0, "dip through black at the cut");
+    // The clip's tone is heard in the mix (volume 100%).
+    assert!(c.filter.contains("volume=1.0000,adelay=1000:all=1"));
+    assert!(clip_path.exists(), "clip file is only read");
 }

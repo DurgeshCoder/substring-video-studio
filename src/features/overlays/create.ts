@@ -47,7 +47,7 @@ export async function createFromPayload(p: DragPayload, startUs: number, opts: {
     o.x = clamp(opts.center.x - o.w / 2, 0, 1 - o.w);
     o.y = clamp(opts.center.y - o.h / 2, 0, 1 - o.h);
   }
-  o.track = opts.track ?? freeTrack(snap.timeline.overlays, o.startUs, o.endUs);
+  o.track = opts.track ?? freeTrack(snap.timeline, o.startUs, o.endUs);
   await addOverlay(o);
 }
 

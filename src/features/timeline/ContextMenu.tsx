@@ -5,9 +5,10 @@ import { MenuItem, MenuLabel, MenuSeparator, MenuSub } from "@/components/ui/men
 import { useEditor } from "@/stores/editor";
 import { removeOverlay } from "@/features/overlays/commit";
 import { runCommand } from "@/features/editor/commands";
+import { removeMusic, updateMusic } from "@/features/music/music";
 import { deleteSelection, duplicatePart, movePart, setPartSpeed, setPartVolume, splitAtOutput } from "./actions";
 
-type Target = { type: "part"; id: string; atUs: number } | { type: "overlay"; id: string };
+type Target = { type: "part"; id: string; atUs: number } | { type: "overlay"; id: string } | { type: "music"; id: string };
 interface MenuState { x: number; y: number; target: Target | null; open: (x: number, y: number, t: Target) => void; close: () => void }
 
 export const useTimelineMenu = create<MenuState>((set) => ({
@@ -25,6 +26,8 @@ export function TimelineContextMenu() {
   const parts = useEditor((s) => s.snapshot?.timeline.parts ?? []);
   const part = target?.type === "part" ? parts.find((p) => p.id === target.id) : undefined;
   const index = part ? parts.indexOf(part) : -1;
+  const musicClips = useEditor((s) => s.snapshot?.timeline.music ?? []);
+  const music = target?.type === "music" ? musicClips.find((m) => m.id === target.id) : undefined;
   return (
     <M.Root open={!!target} onOpenChange={(o) => { if (!o) close(); }} modal={false}>
       <M.Trigger asChild><span className="pointer-events-none fixed size-0" style={{ left: x, top: y }} /></M.Trigger>
@@ -50,6 +53,17 @@ export function TimelineContextMenu() {
             </MenuSub>
             <MenuSeparator />
             <MenuItem icon={<Trash2 />} k="delete" disabled={parts.length <= 1} onSelect={() => void deleteSelection()}>Delete part</MenuItem>
+          </>}
+          {target?.type === "music" && music && <>
+            <MenuLabel>Music</MenuLabel>
+            <MenuSub label={music.volume === 0 ? "Volume · muted" : `Volume · ${Math.round(music.volume * 100)}%`} icon={music.volume === 0 ? <VolumeX /> : <Volume2 />}>
+              <MenuItem icon={<VolumeX />} checked={music.volume === 0} onSelect={() => void updateMusic({ ...music, volume: music.volume === 0 ? 0.2 : 0 })}>{music.volume === 0 ? "Unmute" : "Mute"}</MenuItem>
+              <MenuSeparator />
+              {[0.1, 0.2, 0.3, 0.5, 1].map((v) => <MenuItem key={v} checked={music.volume === v} onSelect={() => void updateMusic({ ...music, volume: v })}>{Math.round(v * 100)}%{v === 0.2 ? " (under voice)" : ""}</MenuItem>)}
+            </MenuSub>
+            <MenuItem icon={<Scissors />} onSelect={() => { const t = useEditor.getState().playheadUs; if (t > music.startUs + 200_000 && t < music.startUs + music.durationUs - 200_000) void updateMusic({ ...music, durationUs: Math.round(t - music.startUs) }); }}>End at playhead</MenuItem>
+            <MenuSeparator />
+            <MenuItem icon={<Trash2 />} k="delete" onSelect={() => void removeMusic(music.id)}>Remove music</MenuItem>
           </>}
           {target?.type === "overlay" && <>
             <MenuLabel>Overlay</MenuLabel>

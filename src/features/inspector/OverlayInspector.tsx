@@ -7,9 +7,10 @@ import { CommitSlider } from "@/components/CommitSlider";
 import { api } from "@/ipc/api";
 import type { AnimKind, Overlay, TextStyle } from "@/ipc/types";
 import { FONT_STACKS, textStyleOf } from "@/lib/raster";
-import { cn } from "@/lib/utils";
+import { cn, timecode } from "@/lib/utils";
 import { useEditor, useFps } from "@/stores/editor";
-import { updateOverlay } from "@/features/overlays/commit";
+import { frameSize, updateOverlay } from "@/features/overlays/commit";
+import { trimClip } from "@/features/overlays/clip";
 import { pickImage } from "@/features/overlays/create";
 import { ANIM_OPTIONS } from "@/features/transitions/TransitionsPanel";
 import { TimeInput } from "./TimeInput";
@@ -62,7 +63,7 @@ export function OverlayInspector({ overlay }: { overlay: Overlay }) {
   return (
     <div className="space-y-5 p-4">
       <div>
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-overlay">{o.kind === "text" ? "Text overlay" : "Image overlay"}</div>
+        <div className="text-[10px] font-semibold uppercase tracking-wider text-overlay">{o.kind === "text" ? "Text overlay" : o.kind === "video" ? "Video clip" : "Image overlay"}</div>
         <Input className="mt-1" value={o.name} onChange={(e) => change({ ...o, name: e.target.value }, true)} />
       </div>
 
@@ -105,6 +106,8 @@ export function OverlayInspector({ overlay }: { overlay: Overlay }) {
             <Field label="Padding"><NumberInput value={st.padding} min={0} max={200} onChange={(v) => setStyle({ padding: v }, true)} suffix="px" /></Field>
           </div>
         </section>
+      ) : o.kind === "video" ? (
+        <VideoClipSection o={o} change={change} />
       ) : (
         <section className="space-y-3">
           <SectionTitle>Image</SectionTitle>
@@ -127,8 +130,8 @@ export function OverlayInspector({ overlay }: { overlay: Overlay }) {
       <section className="space-y-3">
         <SectionTitle>Timing</SectionTitle>
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Start"><TimeInput us={o.startUs} fps={fps} onCommit={(v) => change({ ...o, startUs: Math.min(v, o.endUs - 200_000) })} /></Field>
-          <Field label="Duration"><TimeInput us={dur} fps={fps} onCommit={(v) => change({ ...o, endUs: Math.min(total, o.startUs + Math.max(200_000, v)) })} /></Field>
+          <Field label="Start"><TimeInput us={o.startUs} fps={fps} onCommit={(v) => change(o.kind === "video" ? trimClip(o, "start", v, total) : { ...o, startUs: Math.min(v, o.endUs - 200_000) })} /></Field>
+          <Field label="Duration"><TimeInput us={dur} fps={fps} onCommit={(v) => change(o.kind === "video" ? trimClip(o, "end", o.startUs + v, total) : { ...o, endUs: Math.min(total, o.startUs + Math.max(200_000, v)) })} /></Field>
         </div>
         <Button size="sm" variant="ghost" onClick={() => {
           const t = useEditor.getState().playheadUs;
@@ -161,3 +164,36 @@ export function OverlayInspector({ overlay }: { overlay: Overlay }) {
     </div>
   );
 }
+
+/** File, audio and framing of a video clip (the file is only read). */
+function VideoClipSection({ o, change }: { o: Overlay; change: (next: Overlay, debounce?: boolean) => void }) {
+  const c = o.clip;
+  const fps = useFps();
+  if (!c) return null;
+  const f = frameSize();
+  // Keep the clip's picture aspect (box aspect in pixels) when reframing.
+  const aspect = (o.w * f.w) / (o.h * f.h);
+  const fit = (scale: number, pip: boolean) => {
+    let w = scale, h = (w * f.w) / (aspect * f.h);
+    if (h > scale) { h = scale; w = (h * aspect * f.h) / f.w; }
+    change({ ...o, w, h, x: pip ? 1 - w - 0.03 : (1 - w) / 2, y: pip ? 1 - h - 0.05 : (1 - h) / 2 });
+  };
+  return (
+    <section className="space-y-3">
+      <SectionTitle>Clip</SectionTitle>
+      <div className="break-all text-[11px] text-muted">{c.path}</div>
+      <Row label="Starts in file at"><span className="font-mono text-[11px] tabular-nums text-fg">{timecode(c.sourceInUs, fps)}</span></Row>
+      <div className="flex gap-1.5">
+        <Button size="sm" variant="ghost" onClick={() => fit(1, false)}>Full frame (B-roll)</Button>
+        <Button size="sm" variant="ghost" onClick={() => fit(0.36, true)}>Picture-in-picture</Button>
+      </div>
+      {c.hasAudio ? (
+        <Field label="Clip audio" hint="Muted by default so it never covers your voice. Mixed under the lecture in the export.">
+          <CommitSlider value={c.volume * 100} min={0} max={200} step={1} format={(v) => (v === 0 ? "Muted" : `${Math.round(v)}%`)}
+            onCommit={(v) => change({ ...o, clip: { ...c, volume: v / 100 } })} />
+        </Field>
+      ) : <div className="text-[11px] text-faint">This clip has no audio.</div>}
+    </section>
+  );
+}
+

@@ -8,7 +8,11 @@ export type Selection =
   | { type: "part"; id: string }
   | { type: "join"; index: number }
   | { type: "overlay"; id: string }
+  | { type: "music"; id: string }
   | null;
+
+/** Preview playback speeds (review faster; the export is not affected). */
+export const PREVIEW_RATES = [1, 1.25, 1.5, 2] as const;
 
 export type LeftTab = "media" | "overlays" | "transitions" | "review" | "chapters" | "transcript" | "ai";
 export type Tool = "select" | "blade";
@@ -28,6 +32,9 @@ interface EditorStore {
   leftTab: LeftTab;
   tool: Tool;
   snapping: boolean;
+  /** Preview playback speed (1–2×); the export is not affected. */
+  previewRate: number;
+  setPreviewRate: (r: number) => void;
   inUs: number | null;
   outUs: number | null;
   showLeft: boolean;
@@ -83,7 +90,7 @@ interface EditorStore {
 
 const initial = {
   project: null, assets: [], suggestions: [], protections: [] as Protection[], snapshot: null, order: null, loading: false, selection: null as Selection,
-  playheadUs: 0, playing: false, pxPerSec: 1, leftTab: "media" as LeftTab, tool: "select" as Tool, snapping: true,
+  playheadUs: 0, playing: false, pxPerSec: 1, leftTab: "media" as LeftTab, tool: "select" as Tool, snapping: true, previewRate: 1,
   inUs: null, outUs: null, showLeft: true, showRight: true, draftRasters: {}, waveforms: {}, sourceMode: null,
   showTimeline: true, clipboard: null as Overlay | null, lastJoin: null as { kind: JoinKind; durationUs: number } | null,
   playStartUs: 0, timelineViewW: 1200, shortcutsOpen: false,
@@ -250,6 +257,7 @@ export const useEditor = create<EditorStore>((set, get) => ({
   setLeftTab: (leftTab) => set({ leftTab, showLeft: true }),
   setTool: (tool) => set({ tool }),
   setSnapping: (snapping) => set({ snapping }),
+  setPreviewRate: (r) => set({ previewRate: Math.min(2, Math.max(1, r)) }),
   setInOut: (inUs, outUs) => set({ inUs, outUs }),
   togglePanel: (w) => (w === "left" ? set({ showLeft: !get().showLeft }) : w === "right" ? set({ showRight: !get().showRight }) : set({ showTimeline: !get().showTimeline })),
   setClipboard: (clipboard) => set({ clipboard }),

@@ -18,6 +18,8 @@
   --color-remove: #f0616d;
   --color-overlay: #4fb3ff;
   --color-transition: #a78bfa;
+  --color-music: #e879a9;
+  --color-clip: #38bdf8;
   /* Timeline clips, the area around the video, the scrollbar. */
   --color-clip: #1a2433;
   --color-clip-head: #22304a;
@@ -78,6 +80,8 @@ html.mac { --titlebar-inset: calc(86px / var(--app-zoom, 1)); }
   --color-remove: #d23a48;
   --color-overlay: #1580d0;
   --color-transition: #7451e8;
+  --color-music: #c2417d;
+  --color-clip: #0284c7;
   --color-clip: #dde7f6;
   --color-clip-head: #c9d9f2;
   --color-stage: #dfe3e9;

@@ -36,7 +36,7 @@ function layout(): Layout {
   });
   return {
     totalUs: t, parts,
-    joins: parts.slice(1).map((p) => ({ kind: "crossfade" as const, requestedUs: 500_000, effectiveUs: 500_000, clamped: false, outStartUs: p.outStartUs, tightenedUs: 0, speechGapUs: 900_000 })),
+    joins: parts.slice(1).map((p) => ({ kind: "crossfade" as const, requestedUs: 500_000, effectiveUs: 500_000, clamped: false, outStartUs: p.outStartUs, tightenedUs: 0, speechGapUs: 900_000, flashUs: 0 })),
     fadeIn: { videoUs: 1_000_000, audioUs: 1_000_000 }, fadeOut: { videoUs: 1_500_000, audioUs: 1_500_000 },
   };
 }
@@ -51,7 +51,7 @@ const snapshot: Snapshot = {
       id: "o1", kind: "text", name: "Title", track: 0, startUs: 2 * S, endUs: 8 * S, x: 0.1, y: 0.75, w: 0.8, h: 0.12, opacity: 1,
       animIn: { kind: "fade", durationUs: 400_000 }, animOut: { kind: "fade", durationUs: 400_000 }, style: {}, text: "Spring Beans — Lecture 13", imagePath: null, rasterPath: null,
     }],
-    joinPauseUs: 700_000, chapterTitles: {}, chapterMarks: [], tracks: [{ name: "Titles", hidden: false, locked: false }],
+    joinPauseUs: 700_000, chapterTitles: {}, chapterMarks: [], tracks: [{ name: "Titles", hidden: false, locked: false }], music: [{ id: "m1", path: "/Music/calm-bed.mp3", name: "calm-bed.mp3", startUs: 3_000_000, sourceInUs: 0, durationUs: 240_000_000, assetDurationUs: 300_000_000, volume: 0.2, fadeInUs: 2_000_000, fadeOutUs: 3_000_000, track: 1 }],
   },
 };
 

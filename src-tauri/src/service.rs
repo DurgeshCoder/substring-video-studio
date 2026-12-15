@@ -1007,7 +1007,16 @@ pub fn start_export(app: &AppHandle, state: &AppState, project_id: &str, es: com
     let (status, full_decode) = st;
     let tools = tools_for(state)?;
     let dest = PathBuf::from(&es.dest_path);
-    let sources: Vec<PathBuf> = assets.iter().map(|a| PathBuf::from(&a.path)).collect();
+    // Recordings, music and video clip files are inputs: the output may never alias one.
+    let mut sources: Vec<PathBuf> = assets.iter().map(|a| PathBuf::from(&a.path)).collect();
+    sources.extend(snap.timeline.music.iter().map(|m| PathBuf::from(&m.path)));
+    sources.extend(
+        snap.timeline
+            .overlays
+            .iter()
+            .filter_map(|o| o.clip.as_ref())
+            .map(|c| PathBuf::from(&c.path)),
+    );
     export::check_destination(&dest, &sources, es.overwrite)?;
     let compiled = compile::compile(
         &snap.timeline,

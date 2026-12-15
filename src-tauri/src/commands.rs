@@ -219,6 +219,105 @@ pub fn save_overlay_raster(
     service::save_overlay_raster(&app, &state, &project_id, &overlay_id, &png_base64)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicInfo {
+    pub path: String,
+    pub name: String,
+    pub duration_us: i64,
+}
+
+fn music_file(path: &str) -> AppResult<std::path::PathBuf> {
+    let p = std::path::PathBuf::from(path);
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !p.is_file() || !crate::timeline::MUSIC_EXTS.contains(&ext.as_str()) {
+        return Err(crate::error::AppError::Invalid(
+            "Choose an audio file (MP3, M4A, WAV, FLAC, OGG, AIFF)".into(),
+        ));
+    }
+    Ok(p)
+}
+
+/// Reads a music file's length and lets the preview play it (read-only).
+#[tauri::command]
+pub fn probe_music(app: AppHandle, state: State<AppState>, path: String) -> AppResult<MusicInfo> {
+    use tauri::Manager;
+    let p = music_file(&path)?;
+    let tools = service::tools_for(&state)?;
+    let duration_us = crate::media::probe::probe_audio(&tools, &p)?;
+    let _ = app.asset_protocol_scope().allow_file(&p);
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Music".into());
+    Ok(MusicInfo { path, name, duration_us })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipInfo {
+    pub path: String,
+    pub name: String,
+    pub duration_us: i64,
+    pub width: i64,
+    pub height: i64,
+    pub has_audio: bool,
+}
+
+fn clip_file(path: &str) -> AppResult<std::path::PathBuf> {
+    let p = std::path::PathBuf::from(path);
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !p.is_file() || !crate::timeline::CLIP_VIDEO_EXTS.contains(&ext.as_str()) {
+        return Err(crate::error::AppError::Invalid(
+            "Choose an MP4, MOV, M4V or WebM video (MKV recordings go on the lecture track)".into(),
+        ));
+    }
+    Ok(p)
+}
+
+/// Reads a video clip's length, size and audio, and lets the preview play it (read-only).
+#[tauri::command]
+pub fn probe_clip(app: AppHandle, state: State<AppState>, path: String) -> AppResult<ClipInfo> {
+    use tauri::Manager;
+    let p = clip_file(&path)?;
+    let tools = service::tools_for(&state)?;
+    let info = crate::media::probe::probe(&tools, &p)?;
+    if info.width <= 0 || info.height <= 0 || info.duration_us <= 0 {
+        return Err(crate::error::AppError::Invalid("This file has no playable video".into()));
+    }
+    let _ = app.asset_protocol_scope().allow_file(&p);
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Clip".into());
+    Ok(ClipInfo {
+        path,
+        name,
+        duration_us: info.duration_us,
+        width: info.width,
+        height: info.height,
+        has_audio: !info.audio.is_empty(),
+    })
+}
+
+/// Lets the preview play a video clip already on the timeline.
+#[tauri::command]
+pub fn allow_clip(app: AppHandle, path: String) -> AppResult<()> {
+    use tauri::Manager;
+    let p = clip_file(&path)?;
+    let _ = app.asset_protocol_scope().allow_file(&p);
+    Ok(())
+}
+
+/// Lets the preview play a music file already on the timeline.
+#[tauri::command]
+pub fn allow_music(app: AppHandle, path: String) -> AppResult<()> {
+    use tauri::Manager;
+    let p = music_file(&path)?;
+    let _ = app.asset_protocol_scope().allow_file(&p);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn allow_image(app: AppHandle, path: String) -> AppResult<()> {
     use tauri::Manager;

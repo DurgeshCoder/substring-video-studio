@@ -15,6 +15,7 @@ import { addOverlay, removeOverlay } from "@/features/overlays/commit";
 import { deleteSelection, duplicatePart, movePart, setPartSpeed, setPartVolume } from "@/features/timeline/actions";
 import { TimeInput } from "./TimeInput";
 import { OverlayInspector } from "./OverlayInspector";
+import { MusicInspector } from "./MusicInspector";
 import { ResizeHandleClass, usePanelWidth } from "@/hooks/usePanelWidth";
 
 function Stat({ k, v }: { k: string; v: React.ReactNode }) {
@@ -115,7 +116,7 @@ function JoinInspector({ index }: { index: number }) {
       </div>
       <Field label="Style"><Segmented value={j.kind} options={JOIN_OPTIONS} onChange={(k) => void edit({ type: "setJoin", index, kind: k, durationUs: j.durationUs || 400_000 })} /></Field>
       {j.kind !== "cut" && (
-        <Field label="Duration" hint={jl.clamped ? `Plays as ${(jl.effectiveUs / 1e6).toFixed(2)}s — shortened so no speech overlaps.` : "Shortened automatically if it would overlap speech."}>
+        <Field label="Duration" hint={jl.flashUs > 0 ? `Speech on both sides, so nothing can overlap: plays as a quick ${(jl.flashUs / 1e6).toFixed(2)}s dip through black. No time removed, audio untouched.` : jl.clamped ? `Plays as ${(jl.effectiveUs / 1e6).toFixed(2)}s — shortened so no speech overlaps.` : "Shortened automatically if it would overlap speech."}>
           <CommitSlider value={j.durationUs / 1000} min={100} max={2000} onCommit={(v) => void edit({ type: "setJoin", index, kind: j.kind, durationUs: v * 1000 })} />
         </Field>
       )}
@@ -167,7 +168,8 @@ export function Inspector() {
   const selection = useEditor((s) => s.selection);
   const overlay = useEditor((s) => (selection?.type === "overlay" ? s.snapshot?.timeline.overlays.find((o) => o.id === selection.id) : undefined));
   const panel = usePanelWidth("right", 320, 260, 520, "left");
-  const title = selection?.type === "part" ? "Part" : selection?.type === "join" ? "Transition" : selection?.type === "overlay" && overlay ? "Overlay" : "Lecture";
+  const music = useEditor((s) => (selection?.type === "music" ? s.snapshot?.timeline.music.find((m) => m.id === selection.id) : undefined));
+  const title = selection?.type === "part" ? "Part" : selection?.type === "join" ? "Transition" : selection?.type === "overlay" && overlay ? "Overlay" : music ? "Music" : "Lecture";
   return (
     <aside className="relative flex shrink-0 flex-col border-l border-border bg-panel" style={{ width: panel.width }}>
       <div role="separator" aria-label="Resize properties panel" title="Drag to resize · double-click to reset" onPointerDown={panel.onPointerDown} onDoubleClick={panel.reset} className={ResizeHandleClass("left")}>
@@ -180,6 +182,7 @@ export function Inspector() {
       <div className="min-h-0 flex-1 overflow-y-auto">
       {selection?.type === "part" && <PartInspector partId={selection.id} />}
       {selection?.type === "join" && <JoinInspector index={selection.index} />}
+      {music && <MusicInspector key={music.id} clip={music} />}
       {selection?.type === "overlay" && overlay && (
         <>
           <OverlayInspector key={overlay.id} overlay={overlay} />
@@ -194,7 +197,7 @@ export function Inspector() {
           </div>
         </>
       )}
-      {(!selection || (selection.type === "overlay" && !overlay)) && <ProjectInspector />}
+      {(!selection || (selection.type === "overlay" && !overlay) || (selection.type === "music" && !music)) && <ProjectInspector />}
       </div>
     </aside>
   );

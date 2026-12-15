@@ -6,10 +6,15 @@ import { cn } from "@/lib/utils";
 import { useEditor, useFrameSize } from "@/stores/editor";
 import { createFromPayload } from "@/features/overlays/create";
 import { mixAt, upcoming } from "./mix";
+import { readMain, stepClock } from "./clock";
+import { MusicPlayer } from "./MusicPlayer";
 import { OverlayLayer } from "./OverlayLayer";
 import { Transport } from "./Transport";
 
-const SLOTS = 2;
+/** Video elements: two for a crossfade plus one to preload the next part. */
+const SLOTS = 3;
+/** Start loading the next part this early so a cut never waits on a seek. */
+const PRELOAD_US = 4_000_000;
 const DRIFT_PLAYING_S = 0.25;
 const DRIFT_PAUSED_S = 0.02;
 
@@ -73,7 +78,7 @@ function ProgramPreview() {
     if (!layout || layout.parts.length === 0) return;
     const mix = mixAt(layout, t);
     const wanted = mix.layers.map((l) => l.index);
-    const pre = isPlaying ? upcoming(layout, t, 2_500_000) : null;
+    const pre = isPlaying ? upcoming(layout, t, PRELOAD_US) : null;
     const need = pre !== null && !wanted.includes(pre) ? [...wanted, pre] : wanted;
     // Keep slots already holding a needed part; give the rest to free slots.
     const assign = [...slotPart.current];
@@ -107,7 +112,8 @@ function ProgramPreview() {
       v.style.opacity = layer ? String(layer.opacity) : "0";
       v.style.transform = layer && layer.scale !== 1 ? `scale(${layer.scale})` : "";
       v.style.filter = layer && layer.blur > 0 ? `blur(${(layer.blur * box.h).toFixed(1)}px)` : "";
-      const rate = layer?.rate ?? part.speed ?? 1;
+      // Preview speed (1–2×) only changes how fast the preview plays, never the export.
+      const rate = (layer?.rate ?? part.speed ?? 1) * useEditor.getState().previewRate;
       if (v.playbackRate !== rate) v.playbackRate = rate;
       v.style.zIndex = String(order < 0 ? 0 : order + 1);
       // Part gain above 100% is heard at 100% here; export applies the full gain.
@@ -133,24 +139,22 @@ function ProgramPreview() {
     if (!playing || !layout) return;
     let raf = 0;
     let last = performance.now();
-    let t = useEditor.getState().playheadUs;
-    if (t >= layout.totalUs - 50_000) t = 0;
+    let clock = { t: useEditor.getState().playheadUs, stalledUs: 0 };
+    if (clock.t >= layout.totalUs - 50_000) clock = { t: 0, stalledUs: 0 };
     const tick = (now: number) => {
-      const dt = (now - last) * 1000;
+      // Cap one tick (tab in background, debugger) so the playhead never jumps far.
+      const dtWall = Math.min(100_000, (now - last) * 1000);
       last = now;
-      const mix = mixAt(layout, t);
+      const mix = mixAt(layout, clock.t);
       const main = mix.layers[mix.layers.length - 1];
       const slot = main ? slotPart.current.indexOf(main.index) : -1;
       const v = slot >= 0 ? videos.current[slot] : null;
-      if (v && !v.paused && !v.seeking && v.readyState >= 3) {
-        const p = layout.parts[main.index];
-        const fromVideo = p.outStartUs + (v.currentTime * 1e6 - p.sourceInUs) / (p.speed || 1);
-        t = Math.abs(fromVideo - (t + dt)) < DRIFT_PLAYING_S * 1e6 ? fromVideo : t + dt;
-      } else if (!v || v.readyState >= 3) {
-        t += dt;
-      }
+      const p = main ? layout.parts[main.index] : null;
+      clock = stepClock(clock, dtWall, useEditor.getState().previewRate, p ? readMain(v, p.outStartUs, p.sourceInUs, p.speed) : null);
+      let t = clock.t;
       if (t >= layout.totalUs) {
         t = layout.totalUs - 1;
+        clock = { t, stalledUs: 0 };
         useEditor.getState().setPlaying(false);
       }
       useEditor.getState().setPlayhead(t);
@@ -192,7 +196,8 @@ function ProgramPreview() {
               onSeeked={() => !useEditor.getState().playing && apply(useEditor.getState().playheadUs, false)} />
           ))}
           <div ref={blackRef} className="pointer-events-none absolute inset-0 z-10 bg-black" style={{ opacity: empty ? 1 : 0 }} />
-          {!empty && <OverlayLayer frameW={fw} frameH={fh} boxW={box.w} boxH={box.h} />}
+          {!empty && <OverlayLayer frameW={fw} frameH={fh} boxW={box.w} boxH={box.h} master={volume} />}
+          {!empty && <MusicPlayer master={volume} />}
           {empty && <div className="absolute inset-0 z-20 grid place-items-center text-xs text-muted">Import recorded parts to start</div>}
           {waiting && playing && <Loader2 className="absolute right-3 top-3 z-30 size-4 animate-spin text-white/70" />}
         </div>

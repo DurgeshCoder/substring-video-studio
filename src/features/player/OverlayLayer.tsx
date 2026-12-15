@@ -5,6 +5,7 @@ import { BLUR_SIGMA_1080, overlayFrame } from "@/lib/anim";
 import { clamp, cn } from "@/lib/utils";
 import { useEditor } from "@/stores/editor";
 import { updateOverlay } from "@/features/overlays/commit";
+import { ClipVideo } from "./ClipVideo";
 
 type Handle = "move" | "nw" | "ne" | "sw" | "se" | "e" | "w";
 interface Draft { id: string; x: number; y: number; w: number; h: number }
@@ -16,7 +17,7 @@ function snap(v: number, targets: number[]) {
 }
 
 /** Renders overlay rasters over the preview, with move/resize for the selected one. */
-export function OverlayLayer({ frameW, frameH, boxW, boxH }: { frameW: number; frameH: number; boxW: number; boxH: number }) {
+export function OverlayLayer({ frameW, frameH, boxW, boxH, master }: { frameW: number; frameH: number; boxW: number; boxH: number; master: number }) {
   const allOverlays = useEditor((s) => s.snapshot?.timeline.overlays);
   const tracks = useEditor((s) => s.snapshot?.timeline.tracks);
   // Hidden tracks are not shown (or exported); locked ones cannot be moved here.
@@ -78,17 +79,25 @@ export function OverlayLayer({ frameW, frameH, boxW, boxH }: { frameW: number; f
       {[...overlays].sort((a, b) => a.track - b.track).map((o) => {
         const f = overlayFrame(o, t, frameW, frameH);
         const selected = o.id === selId;
-        if (!f.visible && !selected) return null;
         const d = drag?.id === o.id ? drag : o;
-        const src = drafts[o.id] ?? fileSrc(o.rasterPath);
+        const video = o.kind === "video";
+        const src = video ? null : drafts[o.id] ?? fileSrc(o.rasterPath);
+        // A clip stays mounted around its time so it is loaded and on the right frame when it appears.
+        const near = video && t > o.startUs - 3_000_000 && t < o.endUs + 1_000_000;
+        if (!f.visible && !selected && !near) return null;
         return (
           <div key={o.id} className={cn("absolute", selected ? "cursor-move" : "cursor-pointer")}
-            style={{ left: d.x * boxW + f.dx * scale, top: d.y * boxH + f.dy * scale, width: d.w * boxW, height: d.h * boxH, zIndex: 10 + o.track }}
+            style={{ left: d.x * boxW + f.dx * scale, top: d.y * boxH + f.dy * scale, width: d.w * boxW, height: d.h * boxH, zIndex: 10 + o.track, pointerEvents: f.visible || selected ? undefined : "none" }}
             onPointerDown={(e) => start(e, o, "move")}>
             {src && f.blurAlpha > 0 && <img src={src} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full"
               style={{ opacity: f.blurAlpha, objectFit: "fill", transform: f.scale !== 1 ? `scale(${f.scale})` : undefined, filter: `blur(${((BLUR_SIGMA_1080 * boxH) / 1080).toFixed(1)}px)` }} />}
             {src && <img src={src} alt="" draggable={false} className="pointer-events-none relative size-full"
               style={{ opacity: f.visible ? f.alpha : 0.25, objectFit: "fill", transform: f.scale !== 1 ? `scale(${f.scale})` : undefined }} />}
+            {video && <ClipVideo o={o} master={master} style={{
+              opacity: f.visible ? f.alpha * (1 - f.blurAlpha * 0.5) : selected ? 0.25 : 0,
+              transform: f.scale !== 1 ? `scale(${f.scale})` : undefined,
+              // Blur animations on clips: CSS blur approximating the export's blurred copy.
+              filter: f.blurAlpha > 0 ? `blur(${((BLUR_SIGMA_1080 * boxH * f.blurAlpha) / 1080).toFixed(1)}px)` : undefined }} />}
             {selected && (
               <div className="pointer-events-none absolute inset-0 outline outline-1 outline-overlay">
                 {(["nw", "ne", "sw", "se", "e", "w"] as Handle[]).map((h) => (

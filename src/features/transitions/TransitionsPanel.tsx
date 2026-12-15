@@ -88,7 +88,7 @@ export function TransitionsPanel() {
                   className={cn("flex w-full items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-left text-xs hover:bg-hover", selection?.type === "join" && selection.index === i && "border-transition/50 bg-transition/10")}>
                   <span className="size-2 rotate-45 bg-transition" />
                   <span className="flex-1">Part {i + 1} → {i + 2}</span>
-                  <span className="text-muted">{j.kind === "cut" ? "Cut" : `${j.kind === "dip" ? "Dip" : "Crossfade"} ${(j.effectiveUs / 1e6).toFixed(2)}s`}{j.speechGapUs != null && <span className="text-faint"> · pause {(j.speechGapUs / 1e6).toFixed(2)}s</span>}</span>
+                  <span className="text-muted">{j.kind === "cut" ? "Cut" : j.flashUs > 0 ? `Quick dip ${(j.flashUs / 1e6).toFixed(2)}s` : `${j.kind === "dip" ? "Dip" : "Crossfade"} ${(j.effectiveUs / 1e6).toFixed(2)}s`}{j.speechGapUs != null && <span className="text-faint"> · pause {(j.speechGapUs / 1e6).toFixed(2)}s</span>}</span>
                   {j.clamped && <Tip content={`Shortened from ${(j.requestedUs / 1e6).toFixed(2)}s to protect speech`}><AlertCircle className="size-3.5 text-review" /></Tip>}
                 </button>
               ))}

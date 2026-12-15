@@ -23,7 +23,7 @@ function AddTrackRow({ count }: { count: number }) {
   return (
     <div className="flex border-b border-border/70" style={{ height: ADD_ROW_H }}>
       <div className="sticky left-0 z-20 flex shrink-0 items-center border-r border-border bg-panel px-1.5" style={{ width: LABEL_W }}>
-        <Tip content={count >= MAX_TRACKS ? `At most ${MAX_TRACKS} tracks` : "Add an overlay track"}>
+        <Tip content={count >= MAX_TRACKS ? `At most ${MAX_TRACKS} tracks` : "Add a track (text, images, video clips, audio)"}>
           <button onClick={() => void addTrack()} disabled={count >= MAX_TRACKS}
             className="flex h-[18px] items-center gap-1 rounded px-1.5 text-[10px] font-medium text-muted hover:bg-hover hover:text-fg disabled:opacity-40">
             <Plus className="size-3" /> Add track
@@ -192,7 +192,7 @@ export function Timeline() {
     void createFromPayload(p, us, { track });
   }), []);
 
-  const canDelete = selection?.type === "part" || selection?.type === "overlay";
+  const canDelete = selection?.type === "part" || selection?.type === "overlay" || selection?.type === "music";
 
   return (
     <div className="flex h-full flex-col bg-panel">

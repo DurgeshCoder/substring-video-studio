@@ -162,6 +162,35 @@ fn keyframe_interval(tools: &Tools, path: &Path) -> Option<i64> {
     Some((gaps.iter().sum::<f64>() / gaps.len() as f64 * 1_000_000.0).round() as i64)
 }
 
+/// Duration of an audio file (music); refuses files without an audio stream.
+pub fn probe_audio(tools: &Tools, path: &Path) -> AppResult<i64> {
+    let out = crate::tools::cmd(&tools.ffprobe)
+        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
+        .arg(path)
+        .output()
+        .map_err(|e| AppError::ToolFailed(format!("ffprobe: {e}")))?;
+    if !out.status.success() {
+        return Err(AppError::UnsupportedMedia(format!("Cannot read {}", path.display())));
+    }
+    let json: Value = serde_json::from_slice(&out.stdout)?;
+    parse_audio_duration(&json)
+}
+
+pub fn parse_audio_duration(json: &Value) -> AppResult<i64> {
+    let streams = json["streams"].as_array().cloned().unwrap_or_default();
+    let audio = streams
+        .iter()
+        .find(|s| s["codec_type"] == "audio")
+        .ok_or_else(|| AppError::UnsupportedMedia("No audio found in this file".into()))?;
+    let d = secs_to_us(json["format"].get("duration"))
+        .or_else(|| secs_to_us(audio.get("duration")))
+        .ok_or_else(|| AppError::UnsupportedMedia("Could not read the audio length".into()))?;
+    if d <= 0 {
+        return Err(AppError::UnsupportedMedia("Audio has zero length".into()));
+    }
+    Ok(d)
+}
+
 pub fn probe(tools: &Tools, path: &Path) -> AppResult<MediaInfo> {
     let meta = std::fs::metadata(path).map_err(|e| AppError::NotFound(format!("{}: {e}", path.display())))?;
     let out = crate::tools::cmd(&tools.ffprobe)
@@ -193,6 +222,14 @@ pub fn probe(tools: &Tools, path: &Path) -> AppResult<MediaInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_duration_needs_an_audio_stream() {
+        let ok: Value = serde_json::from_str(r#"{"streams":[{"codec_type":"audio"}],"format":{"duration":"12.5"}}"#).unwrap();
+        assert_eq!(parse_audio_duration(&ok).unwrap(), 12_500_000);
+        let none: Value = serde_json::from_str(r#"{"streams":[{"codec_type":"video"}],"format":{"duration":"3"}}"#).unwrap();
+        assert!(parse_audio_duration(&none).is_err());
+    }
 
     #[test]
     fn parses_obs_like_output() {

@@ -15,7 +15,7 @@ export type ShortcutId =
   | "deselect" | "addTransition" | "addAnnotation" | "snapping" | "selectTool" | "bladeTool"
   | "zoomIn" | "zoomOut" | "zoomFit" | "zoomMax" | "zoomSelection"
   | "toolsPanel" | "propertiesPanel" | "timelinePanel" | "tabMedia" | "tabLibrary" | "tabAnnotations" | "tabTransitions" | "tabAnimations"
-  | "uiZoomIn" | "uiZoomOut" | "uiZoomReset" | "toggleTheme"
+  | "uiZoomIn" | "uiZoomOut" | "uiZoomReset" | "toggleTheme" | "previewFaster" | "previewSlower" | "addMusic" | "addClip"
   | "importMedia" | "newProject" | "home" | "save" | "export" | "settings" | "fullScreen" | "shortcuts";
 
 export interface Shortcut {
@@ -42,6 +42,8 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "halfForwardHold", label: "Step forward ½ second", group: "Playback & navigation", keys: ["Shift+K+L"], chord: true },
   { id: "stepBackSec", label: "Step backward one second", group: "Playback & navigation", keys: ["Shift+ArrowLeft"], extra: true },
   { id: "stepForwardSec", label: "Step forward one second", group: "Playback & navigation", keys: ["Shift+ArrowRight"], extra: true },
+  { id: "previewFaster", label: "Preview faster (1.25× → 1.5× → 2×)", group: "Playback & navigation", keys: ["Shift+."], extra: true },
+  { id: "previewSlower", label: "Preview slower (back to 1×)", group: "Playback & navigation", keys: ["Shift+,"], extra: true },
   { id: "prevClip", label: "Move playhead to previous clip", group: "Playback & navigation", keys: ["Ctrl+,", "ArrowUp"] },
   { id: "nextClip", label: "Move playhead to next clip", group: "Playback & navigation", keys: ["Ctrl+.", "ArrowDown"] },
   { id: "toStart", label: "Jump to beginning of timeline", group: "Playback & navigation", keys: ["Mod+Enter", "Home"] },
@@ -87,6 +89,8 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "uiZoomReset", label: "Actual size (100%)", group: "Appearance", keys: ["Mod+0"], extra: true },
   { id: "toggleTheme", label: "Switch dark / light theme", group: "Appearance", keys: ["Mod+Shift+L"], extra: true },
 
+  { id: "addMusic", label: "Add audio (music, sound) on a free track", group: "Project", keys: ["Mod+Shift+M"], extra: true },
+  { id: "addClip", label: "Add video clip (B-roll, picture-in-picture)", group: "Project", keys: ["Mod+Shift+B"], extra: true },
   { id: "importMedia", label: "Import media", group: "Project", keys: ["Mod+I"] },
   { id: "newProject", label: "New project", group: "Project", keys: ["Mod+N"] },
   { id: "home", label: "Home (all lectures)", group: "Project", keys: ["Mod+."] },

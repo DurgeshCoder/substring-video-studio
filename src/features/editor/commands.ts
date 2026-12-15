@@ -9,7 +9,9 @@ import type { ShortcutId } from "@/lib/shortcuts";
 import { TEXT_TEMPLATES, textOverlayFromTemplate } from "@/lib/templates";
 import { uid } from "@/lib/utils";
 import { useApp } from "@/stores/app";
-import { useEditor } from "@/stores/editor";
+import { PREVIEW_RATES, useEditor } from "@/stores/editor";
+import { addMusicFromDialog } from "@/features/music/music";
+import { addClipFromDialog } from "@/features/overlays/clip";
 import { addOverlay, freeTrack, removeOverlay } from "@/features/overlays/commit";
 import { deleteSelection, duplicatePart, splitAtPlayhead } from "@/features/timeline/actions";
 import { jumpBoundary } from "@/features/player/Transport";
@@ -51,7 +53,7 @@ async function pasteOverlayAt(startUs: number) {
   const len = src.endUs - src.startUs;
   const start = Math.max(0, Math.min(Math.round(startUs), total - Math.min(len, total)));
   const end = Math.min(total, start + len);
-  const o = { ...src, id: uid(), startUs: start, endUs: end, rasterPath: null, track: freeTrack(snap.timeline.overlays, start, end) };
+  const o = { ...src, id: uid(), startUs: start, endUs: end, rasterPath: null, track: freeTrack(snap.timeline, start, end) };
   await addOverlay(o);
 }
 
@@ -75,7 +77,7 @@ async function addAnnotation() {
   const start = Math.min(s.playheadUs, Math.max(0, snap.layout.totalUs - 500_000));
   const o = textOverlayFromTemplate(t, uid(), start, 0, useApp.getState().settings?.editing.defaultFont);
   o.endUs = Math.min(snap.layout.totalUs, o.endUs);
-  o.track = freeTrack(snap.timeline.overlays, o.startUs, o.endUs);
+  o.track = freeTrack(snap.timeline, o.startUs, o.endUs);
   await addOverlay(o);
 }
 
@@ -136,6 +138,17 @@ export function runCommand(id: ShortcutId): boolean {
       return true;
     }
     case "paste": void pasteOverlayAt(s.playheadUs); return true;
+    case "previewFaster":
+    case "previewSlower": {
+      const r = s.previewRate;
+      const i = PREVIEW_RATES.findIndex((x) => x >= r - 1e-6);
+      const next = PREVIEW_RATES[Math.max(0, Math.min(PREVIEW_RATES.length - 1, (i < 0 ? 0 : i) + (id === "previewFaster" ? 1 : -1)))];
+      s.setPreviewRate(next);
+      toast(`Preview speed ${next}×`, { id: "preview-rate", description: next === 1 ? undefined : "Only the preview plays faster — the export is unchanged." });
+      return true;
+    }
+    case "addMusic": void addMusicFromDialog(); return true;
+    case "addClip": void addClipFromDialog(); return true;
     case "duplicate": {
       if (s.selection?.type === "part") { void duplicatePart(s.selection.id); return true; }
       const o = selectedOverlay();

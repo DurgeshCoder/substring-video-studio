@@ -37,6 +37,55 @@ pub struct Timeline {
     /// timeline shows max(tracks.len(), highest used track + 1) tracks.
     #[serde(default)]
     pub tracks: Vec<OverlayTrack>,
+    /// Background music clips on their own audio track, mixed under the
+    /// lecture audio. The music files are read, never modified.
+    #[serde(default)]
+    pub music: Vec<MusicClip>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicClip {
+    pub id: String,
+    /// User audio file (mp3, m4a, wav, …).
+    pub path: String,
+    pub name: String,
+    /// Where the clip starts on the edited lecture (output time).
+    pub start_us: Us,
+    /// Range of the music file that plays: [source_in, source_in + duration).
+    pub source_in_us: Us,
+    pub duration_us: Us,
+    pub asset_duration_us: Us,
+    /// Gain (0–2); background music usually sits around 0.15–0.3.
+    pub volume: f64,
+    pub fade_in_us: Us,
+    pub fade_out_us: Us,
+    /// Timeline track it sits on (tracks hold overlays, video clips and audio alike).
+    #[serde(default)]
+    pub track: u32,
+}
+
+pub const MAX_MUSIC_CLIPS: usize = 20;
+pub const MIN_MUSIC_US: Us = 200_000;
+pub const MAX_MUSIC_FADE_US: Us = 10_000_000;
+/// Audio files accepted as background music.
+pub const MUSIC_EXTS: &[&str] = &["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "aif", "aiff"];
+/// Video files accepted as clips on a track (B-roll, picture-in-picture). These
+/// play directly in the preview; MKV parts go on the lecture track instead.
+pub const CLIP_VIDEO_EXTS: &[&str] = &["mp4", "mov", "m4v", "webm"];
+
+/// Source of a video clip overlay (`OverlayKind::Video`). The file is only read.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoClipSource {
+    pub path: String,
+    /// Where in the file the clip starts; it plays for the overlay's duration.
+    pub source_in_us: Us,
+    /// Length of the file.
+    pub media_duration_us: Us,
+    /// Gain of the clip's own audio (0 = muted, the default for B-roll).
+    pub volume: f64,
+    pub has_audio: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -143,6 +192,8 @@ pub struct Join {
 pub enum OverlayKind {
     Text,
     Image,
+    /// A video clip (B-roll / picture-in-picture) placed like an image.
+    Video,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +251,9 @@ pub struct Overlay {
     /// Rasterized PNG used by both preview and export (text overlays).
     #[serde(default)]
     pub raster_path: Option<String>,
+    /// Video clip source (`OverlayKind::Video` only).
+    #[serde(default)]
+    pub clip: Option<VideoClipSource>,
 }
 
 /// Speech evidence for one asset in source time (from edge analysis).

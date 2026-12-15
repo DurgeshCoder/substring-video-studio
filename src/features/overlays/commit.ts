@@ -1,11 +1,12 @@
 import { toast } from "sonner";
 import { api, fileSrc } from "@/ipc/api";
-import type { Overlay } from "@/ipc/types";
+import type { Overlay, Timeline } from "@/ipc/types";
+import { MAX_TRACKS } from "@/features/timeline/tracks";
 import { rasterizeImage, rasterizeText } from "@/lib/raster";
 import { errorMessage } from "@/lib/utils";
 import { useEditor } from "@/stores/editor";
 
-function frameSize() {
+export function frameSize() {
   const s = useEditor.getState();
   const first = s.snapshot?.timeline.parts[0];
   const a = first ? s.assets.find((x) => x.id === first.assetId) : undefined;
@@ -25,6 +26,7 @@ export async function withRaster(o: Overlay, projectId: string): Promise<Overlay
 
 /** Whether a change to an overlay requires a new raster (content or size, not position/time). */
 export function needsRaster(prev: Overlay | undefined, next: Overlay): boolean {
+  if (next.kind === "video") return false; // plays the clip itself
   if (!prev || !next.rasterPath) return true;
   const fw = frameSize();
   const px = (v: number, d: number) => Math.round(v * d);
@@ -41,7 +43,7 @@ export async function addOverlay(o: Overlay): Promise<boolean> {
   const s = useEditor.getState();
   if (!s.project) return false;
   try {
-    const withR = await withRaster(o, s.project.id);
+    const withR = o.kind === "video" ? o : await withRaster(o, s.project.id);
     const ok = await s.edit({ type: "addOverlay", overlay: withR });
     if (ok) s.setSelection({ type: "overlay", id: o.id });
     return ok;
@@ -72,10 +74,11 @@ export async function removeOverlay(id: string) {
   }
 }
 
-/** Lowest track with no overlap in [start, end). */
-export function freeTrack(overlays: Overlay[], startUs: number, endUs: number, ignoreId?: string): number {
-  for (let t = 0; t < 8; t++) {
-    if (!overlays.some((o) => o.id !== ignoreId && o.track === t && o.startUs < endUs && startUs < o.endUs)) return t;
-  }
+/** Lowest track with nothing (overlay, video clip or audio) in [start, end); a new track if all are busy. */
+export function freeTrack(t: Timeline, startUs: number, endUs: number, ignoreId?: string): number {
+  const busy = (k: number) =>
+    t.overlays.some((o) => o.id !== ignoreId && o.track === k && o.startUs < endUs && startUs < o.endUs) ||
+    (t.music ?? []).some((m) => m.id !== ignoreId && m.track === k && m.startUs < endUs && startUs < m.startUs + m.durationUs);
+  for (let k = 0; k < MAX_TRACKS; k++) if (!busy(k)) return k;
   return 0;
 }

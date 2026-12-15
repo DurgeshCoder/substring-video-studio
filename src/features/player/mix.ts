@@ -1,7 +1,7 @@
 /**
  * Pure preview mixing math: which parts are active at an output time and with
  * what opacity/volume. Mirrors render/compile.rs (xfade fade|fadeblack +
- * acrossfade, fade/afade at lecture start/end). zoomin/hblur joins are a
+ * acrossfade, in-place dips, fade/afade at lecture start/end). zoomin/hblur joins are a
  * visual approximation (scale / CSS blur); timing and audio are exact.
  * Sped-up parts map output→source time through `speed`.
  */
@@ -66,6 +66,15 @@ export function mixAt(l: Layout, t: number): Mix {
       }
     }
   }
+
+  // Transitions that could not overlap (speech on both sides) dip through black
+  // in place: linear, half before and half after the cut (compile.rs fade=t=out/in).
+  l.joins.forEach((j, k) => {
+    if (!(j.flashUs > 0)) return;
+    const half = j.flashUs / 2;
+    const d = Math.abs(tt - l.parts[k + 1].outStartUs);
+    if (d < half) black = Math.max(black, 1 - d / half);
+  });
 
   // Lecture fade in / out.
   const vin = l.fadeIn.videoUs, ain = l.fadeIn.audioUs;

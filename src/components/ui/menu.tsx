@@ -52,3 +52,18 @@ export const MenuSeparator = () => <M.Separator className="my-1 h-px bg-border" 
 export const MenuLabel = ({ children }: { children: ReactNode }) => (
   <M.Label className="px-2 pb-0.5 pt-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-faint">{children}</M.Label>
 );
+
+/** A compact icon button that opens a command list (e.g. "+" on a track header). */
+export function IconMenu({ icon, label, children, className }: { icon: ReactNode; label: string; children: ReactNode; className?: string }) {
+  return (
+    <M.Root modal={false}>
+      <M.Trigger aria-label={label} title={label}
+        className={cn("grid size-4 shrink-0 place-items-center rounded text-faint outline-none hover:bg-hover hover:text-fg data-[state=open]:bg-hover data-[state=open]:text-fg [&_svg]:size-3", className)}>
+        {icon}
+      </M.Trigger>
+      <M.Portal>
+        <M.Content align="start" sideOffset={6} className={content}>{children}</M.Content>
+      </M.Portal>
+    </M.Root>
+  );
+}

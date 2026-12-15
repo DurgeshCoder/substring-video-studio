@@ -8,7 +8,7 @@ const layout: Layout = {
     { partId: "a", assetId: "A", sourceInUs: 1_000_000, sourceOutUs: 11_000_000, outStartUs: 0, outEndUs: 10_000_000, speed: 1, volume: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
     { partId: "b", assetId: "B", sourceInUs: 0, sourceOutUs: 10_000_000, outStartUs: 9_000_000, outEndUs: 19_000_000, speed: 1, volume: 1, audioLeadFadeUs: 0, audioTailFadeUs: 0 },
   ],
-  joins: [{ kind: "crossfade", requestedUs: 1_000_000, effectiveUs: 1_000_000, clamped: false, outStartUs: 9_000_000, tightenedUs: 0, speechGapUs: null }],
+  joins: [{ kind: "crossfade", requestedUs: 1_000_000, effectiveUs: 1_000_000, clamped: false, outStartUs: 9_000_000, tightenedUs: 0, speechGapUs: null, flashUs: 0 }],
   fadeIn: { videoUs: 1_000_000, audioUs: 500_000 },
   fadeOut: { videoUs: 1_000_000, audioUs: 1_000_000 },
 };
@@ -18,6 +18,16 @@ describe("mixAt", () => {
     const fast: Layout = { ...layout, joins: [{ ...layout.joins[0], kind: "cut", effectiveUs: 0 }], parts: [{ ...layout.parts[0], speed: 4 }, layout.parts[1]] };
     const m = mixAt(fast, 2_000_000);
     expect(m.layers[0]).toMatchObject({ index: 0, sourceUs: 9_000_000, rate: 4 });
+  });
+  it("dips through black in place when a transition cannot overlap", () => {
+    const cutAt = 10_000_000;
+    const flash: Layout = { ...layout, parts: [layout.parts[0], { ...layout.parts[1], outStartUs: cutAt, outEndUs: 20_000_000 }], totalUs: 20_000_000,
+      joins: [{ ...layout.joins[0], effectiveUs: 0, outStartUs: cutAt, flashUs: 400_000 }] };
+    expect(mixAt(flash, cutAt).black).toBeCloseTo(1);
+    expect(mixAt(flash, cutAt - 100_000).black).toBeCloseTo(0.5);
+    expect(mixAt(flash, cutAt + 100_000).black).toBeCloseTo(0.5);
+    expect(mixAt(flash, cutAt - 300_000).black).toBe(0);
+    expect(mixAt(flash, cutAt + 100_000).layers).toHaveLength(1); // nothing overlaps
   });
   it("zooms and blurs joins", () => {
     const z = mixAt({ ...layout, joins: [{ ...layout.joins[0], kind: "zoom" }] }, 9_500_000);

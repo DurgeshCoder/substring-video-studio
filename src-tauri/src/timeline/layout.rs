@@ -37,6 +37,11 @@ pub struct JoinLayout {
     pub tightened_us: Us,
     /// Last word → first word gap in the output, when both are known.
     pub speech_gap_us: Option<Us>,
+    /// When the transition cannot overlap (speech on both sides, or a sped-up
+    /// part), it plays in place as a quick dip through black of this total
+    /// length, half at the end of A and half at the start of B. Nothing overlaps,
+    /// no time is removed and the audio is untouched (0 = none).
+    pub flash_us: Us,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -106,6 +111,22 @@ impl Eff {
 
 fn requested(j: &Join) -> Us {
     if j.kind == JoinKind::Cut { 0 } else { j.duration_us }
+}
+
+/// Longest half of an in-place dip (see `JoinLayout::flash_us`).
+const MAX_FLASH_HALF_US: Us = 200_000;
+const MIN_FLASH_HALF_US: Us = 40_000;
+
+/// In-place dip length for a transition that could not overlap.
+fn flash_for(j: &Join, effective: Us, a: &Eff, b: &Eff) -> Us {
+    if j.kind == JoinKind::Cut || effective > 0 {
+        return 0;
+    }
+    let half = (requested(j) / 2)
+        .min(MAX_FLASH_HALF_US)
+        .min(a.retained() / 4)
+        .min(b.retained() / 4);
+    if half < MIN_FLASH_HALF_US { 0 } else { half * 2 }
 }
 
 /// Transition length that fits inside both paddings and half of each part.
@@ -191,6 +212,7 @@ pub fn compute(t: &Timeline, speech: &HashMap<String, SpeechBounds>) -> Layout {
                 out_start_us: cursor,
                 tightened_us: tightened[i - 1],
                 speech_gap_us: gap,
+                flash_us: flash_for(j, e, a, b),
             });
         }
         let ef = &eff[i];
@@ -316,6 +338,32 @@ mod tests {
         let l = compute(&t, &HashMap::new());
         assert_eq!(l.joins[0].effective_us, 0);
         assert!(l.joins[0].clamped);
+    }
+
+    #[test]
+    fn transition_without_room_plays_as_in_place_dip_without_changing_time() {
+        let t = tl(
+            vec![
+                part("p1", "a", 0, 10_000_000, 10_000_000),
+                part("p2", "a", 10_000_000, 20_000_000, 20_000_000),
+            ],
+            JoinKind::Zoom,
+            600_000,
+        );
+        let l = compute(&t, &HashMap::new());
+        assert_eq!(l.joins[0].effective_us, 0);
+        assert_eq!(l.joins[0].flash_us, 400_000); // capped at 0.2 s per side
+        assert_eq!(l.total_us, 20_000_000); // nothing overlaps or is removed
+        // Hard cuts and fitted transitions never get a dip.
+        let cut = compute(&tl(t.parts.clone(), JoinKind::Cut, 0), &HashMap::new());
+        assert_eq!(cut.joins[0].flash_us, 0);
+        // Very short parts get no dip rather than a dip that covers them.
+        let tiny = tl(
+            vec![part("p1", "a", 0, 100_000, 1_000_000), part("p2", "a", 100_000, 200_000, 1_000_000)],
+            JoinKind::Dip,
+            600_000,
+        );
+        assert_eq!(compute(&tiny, &HashMap::new()).joins[0].flash_us, 0);
     }
 
     #[test]

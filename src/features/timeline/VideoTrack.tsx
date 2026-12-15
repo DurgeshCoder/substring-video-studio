@@ -226,7 +226,7 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
         const sel = () => useEditor.getState().setSelection({ type: "join", index: i });
         if (j.effectiveUs <= 0) {
           return (
-            <button key={i} onPointerDown={(e) => { e.stopPropagation(); sel(); }} title={j.kind === "cut" ? "Cut" : "Transition too short here — cut"}
+            <button key={i} onPointerDown={(e) => { e.stopPropagation(); sel(); }} title={j.kind === "cut" ? "Cut" : j.flashUs > 0 ? `Quick dip ${(j.flashUs / 1e6).toFixed(2)}s (speech on both sides, nothing overlaps)` : "Transition too short here — cut"}
               className={cn("absolute top-1/2 z-[6] size-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-black/40", selected ? "bg-white" : "bg-transition")}
               style={{ left: x(j.outStartUs) }} />
           );

@@ -1,12 +1,12 @@
 import {
-  BookOpen, Bot, ChevronLeft, ClipboardCheck, Copy, Film, Keyboard, ListChecks, Monitor, Moon, PanelBottom, PanelLeft, PanelRight,
+  BookOpen, Bot, Gauge, Music, ChevronLeft, ClipboardCheck, Copy, Film, Keyboard, ListChecks, Monitor, Moon, PanelBottom, PanelLeft, PanelRight,
   Redo2, Scissors, Settings, Share, Sparkles, Sun, TextQuote, Trash2, Undo2, Upload, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
 import { Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub } from "@/components/ui/menu";
 import { useApp } from "@/stores/app";
-import { useEditor, type LeftTab } from "@/stores/editor";
+import { PREVIEW_RATES, useEditor, type LeftTab } from "@/stores/editor";
 import { cn, duration } from "@/lib/utils";
 import { runCommand } from "./commands";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -29,6 +29,8 @@ function Menus() {
   const setTheme = useApp((s) => s.setTheme);
   const theme = asTheme(settings?.general.theme);
   const zoom = Math.round((settings?.general.uiScale ?? 1) * 100);
+  const previewRate = useEditor((s) => s.previewRate);
+  const setPreviewRate = useEditor((s) => s.setPreviewRate);
   const hasParts = (snapshot?.timeline.parts.length ?? 0) > 0;
   const overlaySel = selection?.type === "overlay";
   const tab = (t: LeftTab) => () => { if (!showLeft) useEditor.getState().togglePanel("left"); setLeftTab(t); };
@@ -37,6 +39,8 @@ function Menus() {
     <nav className="no-drag flex items-center">
       <Menu label="File">
         <MenuItem icon={<Upload />} k="importMedia" onSelect={run("importMedia")}>Import recorded parts…</MenuItem>
+        <MenuItem icon={<Film />} k="addClip" disabled={!hasParts} onSelect={run("addClip")}>Add video clip…</MenuItem>
+        <MenuItem icon={<Music />} k="addMusic" disabled={!hasParts} onSelect={run("addMusic")}>Add audio (music, sound)…</MenuItem>
         <MenuItem icon={<Share />} k="export" disabled={!hasParts} onSelect={run("export")}>Export video…</MenuItem>
         <MenuSeparator />
         <MenuItem k="newProject" onSelect={run("newProject")}>New lecture</MenuItem>
@@ -82,6 +86,13 @@ function Menus() {
         <MenuItem icon={<PanelLeft />} k="toolsPanel" checked={showLeft} onSelect={run("toolsPanel")}>Tools panel</MenuItem>
         <MenuItem icon={<PanelRight />} k="propertiesPanel" checked={showRight} onSelect={run("propertiesPanel")}>Properties panel</MenuItem>
         <MenuItem icon={<PanelBottom />} k="timelinePanel" checked={showTimeline} onSelect={run("timelinePanel")}>Timeline</MenuItem>
+        <MenuSeparator />
+        <MenuSub label={`Preview speed · ${previewRate}×`} icon={<Gauge />}>
+          {PREVIEW_RATES.map((r) => <MenuItem key={r} checked={previewRate === r} onSelect={() => setPreviewRate(r)}>{r === 1 ? "Normal (1×)" : `${r}×`}</MenuItem>)}
+          <MenuSeparator />
+          <MenuItem k="previewFaster" onSelect={run("previewFaster")}>Faster</MenuItem>
+          <MenuItem k="previewSlower" onSelect={run("previewSlower")}>Slower</MenuItem>
+        </MenuSub>
         <MenuSeparator />
         <MenuLabel>Timeline</MenuLabel>
         <MenuItem icon={<ZoomIn />} k="zoomIn" onSelect={run("zoomIn")}>Zoom in</MenuItem>

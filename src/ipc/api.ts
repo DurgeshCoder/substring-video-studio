@@ -1,6 +1,6 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import type {
-  AiStatus, BulkApproval, ContentPack, Cue, CueStyle, EngineStatus, Transcript,
+  AiStatus, BulkApproval, ClipInfo, ContentPack, MusicInfo, Cue, CueStyle, EngineStatus, Transcript,
   ChapterView, ExportEstimate, ExportPreset, ExportSettings, Job, Op, ProjectBundle, ProjectSummary, Protection, Settings, Snapshot, Suggestion, ToolStatus,
 } from "./types";
 
@@ -41,6 +41,10 @@ export const api = {
   saveOverlayRaster: (projectId: string, overlayId: string, pngBase64: string) =>
     invoke<string>("save_overlay_raster", { projectId, overlayId, pngBase64 }),
   allowImage: (path: string) => invoke<void>("allow_image", { path }),
+  probeMusic: (path: string) => invoke<MusicInfo>("probe_music", { path }),
+  allowMusic: (path: string) => invoke<void>("allow_music", { path }),
+  probeClip: (path: string) => invoke<ClipInfo>("probe_clip", { path }),
+  allowClip: (path: string) => invoke<void>("allow_clip", { path }),
 
   protectRange: (projectId: string, startUs: number, endUs: number, reason: string) =>
     invoke<Protection[]>("protect_range", { projectId, startUs, endUs, reason }),
