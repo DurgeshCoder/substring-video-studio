@@ -71,6 +71,15 @@ pub enum Op {
     RemoveOverlay {
         id: String,
     },
+    /// Rename a chapter (empty title restores the generated one).
+    SetChapterTitle {
+        key: String,
+        title: String,
+    },
+    /// Replace all topic chapter marks (empty list clears them).
+    SetChapterMarks {
+        marks: Vec<ChapterMark>,
+    },
     Batch {
         ops: Vec<Op>,
         label: String,
@@ -88,12 +97,14 @@ impl Op {
             Op::SetJoinPause { .. } => "Change pause between parts".into(),
             Op::SplitPart { .. } => "Split part".into(),
             Op::DeletePart { .. } => "Delete part".into(),
-            Op::RemoveRange { .. } => "Cut silent gap".into(),
+            Op::RemoveRange { .. } => "Cut range".into(),
             Op::SpeedRange { speed, .. } => format!("Speed up silent gap {speed}×"),
             Op::ReorderParts { .. } => "Reorder parts".into(),
             Op::AddOverlay { overlay } => format!("Add {}", overlay.name),
             Op::UpdateOverlay { overlay } => format!("Edit {}", overlay.name),
             Op::RemoveOverlay { .. } => "Remove overlay".into(),
+            Op::SetChapterTitle { .. } => "Rename chapter".into(),
+            Op::SetChapterMarks { marks } => format!("Set {} topic chapter(s)", marks.len()),
             Op::Batch { label, .. } => label.clone(),
         }
     }
@@ -120,11 +131,18 @@ fn fresh_id(t: &Timeline, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Clamps [start, end) into the part's kept range; must leave at least MIN_PART_US.
+/// Shortest range RemoveRange accepts: a single filler word ("uh") can be ~100 ms.
+pub const MIN_CUT_US: Us = 40_000;
+
+/// Clamps [start, end) into the part's kept range; it must be at least MIN_PART_US long.
 fn range_in_part(p: &Part, start: Us, end: Us) -> AppResult<(Us, Us)> {
+    range_in_part_min(p, start, end, MIN_PART_US)
+}
+
+fn range_in_part_min(p: &Part, start: Us, end: Us, min: Us) -> AppResult<(Us, Us)> {
     let a = start.max(p.source_in_us);
     let b = end.min(p.source_out_us);
-    if b - a < MIN_PART_US {
+    if b - a < min {
         return Err(AppError::InvalidRange("Range is not inside this part any more".into()));
     }
     Ok((a, b))
@@ -261,7 +279,7 @@ pub fn apply(t: &Timeline, op: &Op) -> AppResult<Timeline> {
             new_part_id,
         } => {
             let i = part_index(&n, part_id)?;
-            let (a, b) = range_in_part(&n.parts[i], *start_us, *end_us)?;
+            let (a, b) = range_in_part_min(&n.parts[i], *start_us, *end_us, MIN_CUT_US)?;
             let p = n.parts[i].clone();
             let keep_left = a - p.source_in_us >= MIN_PART_US;
             let keep_right = p.source_out_us - b >= MIN_PART_US;
@@ -394,6 +412,52 @@ pub fn apply(t: &Timeline, op: &Op) -> AppResult<Timeline> {
                 return Err(AppError::NotFound("Overlay not found".into()));
             }
         }
+        Op::SetChapterTitle { key, title } => {
+            let valid_key = (key.starts_with("part:") || key.starts_with("rec:") || key.starts_with("topic:")) && key.len() <= 200;
+            if !valid_key {
+                return Err(AppError::Invalid("Unknown chapter".into()));
+            }
+            let clean = super::chapters::sanitize_title(title);
+            if title.chars().count() > super::chapters::MAX_TITLE_CHARS {
+                return Err(AppError::Invalid("Chapter titles are limited to 100 characters".into()));
+            }
+            if clean.is_empty() {
+                n.chapter_titles.remove(key);
+            } else {
+                n.chapter_titles.insert(key.clone(), clean);
+            }
+        }
+        Op::SetChapterMarks { marks } => {
+            if marks.len() > MAX_CHAPTER_MARKS {
+                return Err(AppError::Invalid(format!("At most {MAX_CHAPTER_MARKS} topic chapters")));
+            }
+            let mut ids = std::collections::HashSet::new();
+            let mut clean = Vec::with_capacity(marks.len());
+            for m in marks {
+                let ok_id = !m.id.is_empty() && m.id.len() <= 64 && m.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                if !ok_id || !ids.insert(m.id.clone()) {
+                    return Err(AppError::Invalid("Invalid topic chapter id".into()));
+                }
+                let Some(p) = n.parts.iter().find(|p| p.asset_id == m.asset_id) else {
+                    return Err(AppError::Invalid(
+                        "Topic chapter refers to a part that is not on the timeline".into(),
+                    ));
+                };
+                if m.source_us < 0 || m.source_us >= p.asset_duration_us {
+                    return Err(AppError::Invalid("Topic chapter is outside its recording".into()));
+                }
+                if m.title.chars().count() > super::chapters::MAX_TITLE_CHARS {
+                    return Err(AppError::Invalid("Chapter titles are limited to 100 characters".into()));
+                }
+                let title = super::chapters::sanitize_title(&m.title);
+                if title.is_empty() {
+                    return Err(AppError::Invalid("Topic chapter needs a title".into()));
+                }
+                clean.push(ChapterMark { title, ..m.clone() });
+            }
+            clean.sort_by(|a, b| (a.asset_id.as_str(), a.source_us).cmp(&(b.asset_id.as_str(), b.source_us)));
+            n.chapter_marks = clean;
+        }
         Op::Batch { ops, .. } => {
             for o in ops {
                 if matches!(o, Op::Batch { .. }) {
@@ -442,6 +506,24 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn chapter_titles_set_and_clear() {
+        let t = base();
+        let set = |k: &str, v: &str| Op::SetChapterTitle {
+            key: k.into(),
+            title: v.into(),
+        };
+        let t1 = apply(&t, &set("part:a1", " Beans \n intro ")).unwrap();
+        assert_eq!(t1.chapter_titles.get("part:a1").map(String::as_str), Some("Beans intro"));
+        let t2 = apply(&t1, &set("part:a1", "  ")).unwrap();
+        assert!(t2.chapter_titles.is_empty(), "empty title restores the generated one");
+        assert!(apply(&t, &set("../etc", "x")).is_err());
+        assert!(apply(&t, &set("part:a1", &"x".repeat(101))).is_err());
+        // Old projects without the field still load.
+        let old: Timeline = serde_json::from_str(r#"{"parts":[],"joins":[],"fadeInUs":0,"fadeOutUs":0,"overlays":[]}"#).unwrap();
+        assert!(old.chapter_titles.is_empty());
     }
 
     #[test]
@@ -583,6 +665,32 @@ mod tests {
                 prop_assert_eq!(l.total_us, sum); // no speech evidence -> all cuts
             }
         }
+    }
+
+    #[test]
+    fn remove_range_accepts_a_single_short_word() {
+        let t = base();
+        let id = t.parts[0].id.clone();
+        let cut = |s, e| {
+            apply(
+                &t,
+                &Op::RemoveRange {
+                    part_id: id.clone(),
+                    start_us: s,
+                    end_us: e,
+                    new_part_id: "w".into(),
+                },
+            )
+        };
+        // A 120 ms "uh" can be removed; a 20 ms sliver cannot.
+        let n = cut(4_000_000, 4_120_000).unwrap();
+        assert_eq!(n.parts[0].source_out_us, 4_000_000);
+        assert_eq!(n.parts[1].source_in_us, 4_120_000);
+        assert!(cut(4_000_000, 4_020_000).is_err());
+        // Kept pieces still respect the minimum part length: a 100 ms remainder is folded into the cut.
+        let edge = cut(t.parts[0].source_in_us + 100_000, t.parts[0].source_in_us + 1_000_000).unwrap();
+        assert_eq!(edge.parts.len(), t.parts.len());
+        assert_eq!(edge.parts[0].source_in_us, t.parts[0].source_in_us + 1_000_000);
     }
 
     #[test]

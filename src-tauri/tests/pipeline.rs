@@ -210,6 +210,151 @@ fn synthetic_three_parts_trim_join_export() {
     );
 }
 
+/// Two-pass loudness normalization through the real graph (parts, crossfade
+/// and cut joins, fades): the output is measured independently afterwards.
+#[test]
+fn synthetic_loudness_normalized_export() {
+    let Ok(tools) = tools::resolve(None, None) else {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let ts = TrimSettings::default();
+    let mut analyzed = Vec::new();
+    for (k, (l, sp, t, f)) in [(1.0, 6.0, 1.0, 440), (1.0, 5.0, 1.0, 660)].iter().enumerate() {
+        let p = dir.path().join(format!("p{k}.mp4"));
+        make_clip(&tools, &p, *l, *sp, *t, *f);
+        let (info, a) = analyze(&tools, &p, &ts);
+        analyzed.push((format!("a{k}"), p, info, a));
+    }
+    let items: Vec<(String, &probe::MediaInfo, &edge::EdgeAnalysis)> = analyzed.iter().map(|(id, _, i, a)| (id.clone(), i, a)).collect();
+    let (t, sp) = build_timeline(
+        &items,
+        Join {
+            kind: JoinKind::Crossfade,
+            duration_us: 300_000,
+        },
+    );
+    let layout = timeline::compute_layout(&t, &sp);
+    let assets: HashMap<String, compile::AssetRef> = analyzed
+        .iter()
+        .map(|(id, p, info, _)| {
+            (
+                id.clone(),
+                compile::AssetRef {
+                    path: p.clone(),
+                    info: info.clone(),
+                },
+            )
+        })
+        .collect();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    for preset in ["course", "youtube"] {
+        let es = compile::ExportSettings {
+            encoder: "software".into(),
+            quality: "small".into(),
+            loudness: preset.into(),
+            // One pass also runs the voice clean-up chain through real ffmpeg.
+            audio_cleanup: if preset == "course" { "voice".into() } else { "off".into() },
+            ..Default::default()
+        };
+        let c = compile::compile(&t, &layout, &assets, 0, &es, false, false).unwrap();
+        let l = c.loudness.clone().expect("loudness plan");
+        let out = dir.path().join(format!("loud-{preset}.mp4"));
+        let (val, src, measured) = rt.block_on(async {
+            let (_tx, mut rx) = tokio::sync::watch::channel(false);
+            let src = export::measure_loudness(&tools, &l, &dir.path().join("m.fg"), c.expected_us, &|_| {}, &mut rx)
+                .await
+                .unwrap()
+                .expect("audible source");
+            let graph = c.filter_with(Some(&src));
+            assert!(graph.contains("measured_I="), "second pass uses measurements");
+            let fg = out.with_extension("filtergraph");
+            std::fs::write(&fg, graph).unwrap();
+            // Embed two chapters (FFMETADATA), as the export job does.
+            let set = timeline::chapters::ChapterSet {
+                chapters: ["Intro = setup", "Scopes"]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| timeline::chapters::Chapter {
+                        key: format!("part:{i}"),
+                        start_us: i as i64 * 6_000_000,
+                        end_us: if i == 0 { 6_000_000 } else { c.expected_us },
+                        title: t.to_string(),
+                        origin: "part".into(),
+                        renamed: false,
+                    })
+                    .collect(),
+                youtube_ok: false,
+                notes: vec![],
+            };
+            let meta = out.with_extension("chapters.txt");
+            std::fs::write(&meta, timeline::chapters::ffmetadata(&set)).unwrap();
+            let srt = out.with_extension("srt");
+            std::fs::write(
+                &srt,
+                "1\n00:00:01,000 --> 00:00:02,500\nनमस्ते, Spring Boot\n\n2\n00:00:07,000 --> 00:00:08,000\nsecond cue\n",
+            )
+            .unwrap();
+            let embeds = export::Embeds {
+                chapters: Some(&meta),
+                captions: Some((&srt, "hin")),
+            };
+            export::render_with(&tools, &c, &fg, embeds, &out, &|_| {}, &mut rx).await.unwrap();
+            let fps = c.fps_num as f64 / c.fps_den as f64;
+            let val = export::validate(&tools, &out, c.expected_us, fps, true, &|_| {}, &mut rx)
+                .await
+                .unwrap();
+            let m = export::measure_file_loudness(&tools, &out, &l.target, c.expected_us, &|_| {}, &mut rx)
+                .await
+                .unwrap();
+            (val, src, m)
+        });
+        assert!(val.ok, "{preset}: {:?}", val.problems);
+        let rep = lcwd_studio_lib::render::loudness::report(l.target, Some(src), measured);
+        eprintln!(
+            "loudness {preset}: source {:.2} LUFS / {:.2} dBTP → output {:?} LUFS / {:?} dBTP (target {} / {}), video {:.3}s audio {:.3}s",
+            src.input_i,
+            src.input_tp,
+            rep.output_i,
+            rep.output_tp,
+            l.target.i,
+            l.target.tp,
+            val.video_duration_us as f64 / 1e6,
+            val.audio_duration_us as f64 / 1e6
+        );
+        assert!(rep.within_tolerance, "{preset}: {rep:?}");
+        let probe = Command::new(&tools.ffprobe)
+            .args(["-v", "error", "-print_format", "json", "-show_chapters"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        let j: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        let ch = j["chapters"].as_array().unwrap();
+        assert_eq!(ch.len(), 2, "{j}");
+        assert_eq!(ch[0]["tags"]["title"], "Intro = setup");
+        assert_eq!(ch[1]["start_time"].as_str().unwrap().parse::<f64>().unwrap(), 6.0);
+        // Soft caption track: mov_text, tagged Hindi, Devanagari intact.
+        let probe = Command::new(&tools.ffprobe)
+            .args(["-v", "error", "-print_format", "json", "-show_streams", "-select_streams", "s"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        let j: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        let s = &j["streams"][0];
+        assert_eq!(s["codec_name"], "mov_text", "{j}");
+        assert_eq!(s["tags"]["language"], "hin");
+        let dump = Command::new(&tools.ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-map", "0:s:0", "-f", "srt", "-"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&dump.stdout);
+        assert!(text.contains("नमस्ते, Spring Boot") && text.contains("00:00:07,000"), "{text}");
+    }
+}
+
 /// Speed-up gap, zoom and blur joins, zoom/blur overlay animations: the real
 /// ffmpeg graph must render and validate (durations match the layout).
 #[test]

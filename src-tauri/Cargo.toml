@@ -27,6 +27,8 @@ base64 = "0.22"
 sha2 = "0.10"
 fs4 = "1"
 log = "0.4"
+keyring = "4"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 
 [dev-dependencies]
 proptest = "1"

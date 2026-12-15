@@ -26,7 +26,25 @@ pub struct Timeline {
     /// field existed get the default.
     #[serde(default = "default_join_pause_us")]
     pub join_pause_us: Us,
+    /// Creator-renamed chapter titles, keyed by chapter key (timeline/chapters.rs).
+    #[serde(default)]
+    pub chapter_titles: std::collections::BTreeMap<String, String>,
+    /// Topic chapter starts inside parts (AI-proposed, creator-approved),
+    /// anchored to source time so they follow every trim and cut.
+    #[serde(default)]
+    pub chapter_marks: Vec<ChapterMark>,
 }
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterMark {
+    pub id: String,
+    pub asset_id: String,
+    pub source_us: Us,
+    pub title: String,
+}
+
+pub const MAX_CHAPTER_MARKS: usize = 200;
 
 pub const DEFAULT_JOIN_PAUSE_US: Us = 700_000;
 pub const MIN_JOIN_PAUSE_US: Us = 300_000;

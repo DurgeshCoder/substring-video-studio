@@ -11,11 +11,25 @@ import type { ExportEstimate, ExportPreset, ExportSettings } from "@/ipc/types";
 import { bytes, duration, errorMessage } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useEditor } from "@/stores/editor";
+import { useTranscripts } from "@/stores/transcript";
 
 const DEFAULTS: Omit<ExportSettings, "destPath"> = {
   resolution: "original", width: null, height: null, fps: "source", codec: "h264", quality: "high", bitrateKbps: null,
-  encoder: "hardware", audioBitrateKbps: 192, range: "all", inUs: null, outUs: null, overwrite: false, writeReport: true,
+  encoder: "hardware", audioBitrateKbps: 192, range: "all", inUs: null, outUs: null, overwrite: false, writeReport: true, loudness: "off", embedChapters: true, embedCaptions: false, audioCleanup: "off",
 };
+
+const CLEANUP: Option<ExportSettings["audioCleanup"]>[] = [
+  { value: "off", label: "Off — as recorded" },
+  { value: "light", label: "Light — remove rumble and steady noise" },
+  { value: "voice", label: "Voice — light + gentle compression" },
+];
+
+const LOUDNESS: Option<ExportSettings["loudness"]>[] = [
+  { value: "off", label: "Off — keep recorded levels" },
+  { value: "course", label: "Course — −16 LUFS, −1.5 dBTP" },
+  { value: "youtube", label: "YouTube — −14 LUFS, −1 dBTP" },
+  { value: "podcast", label: "Podcast — −16 LUFS, narrower range" },
+];
 
 const RES: Option<ExportSettings["resolution"]>[] = [
   { value: "original", label: "Original (source size)" }, { value: "1080p", label: "1080p — 1920×1080" }, { value: "720p", label: "720p — 1280×720" }, { value: "custom", label: "Custom…" },
@@ -30,6 +44,10 @@ function slug(name: string) {
 
 export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const project = useEditor((s) => s.project);
+  const hasTranscript = useTranscripts((s) => Object.keys(s.transcripts).length > 0 && s.projectId === project?.id);
+  useEffect(() => {
+    if (open && project) void useTranscripts.getState().load(project.id);
+  }, [open, project]);
   const inUs = useEditor((s) => s.inUs);
   const outUs = useEditor((s) => s.outUs);
   const pending = useEditor((s) => s.suggestions.filter((x) => x.status === "pending").length);
@@ -83,7 +101,7 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const start = async () => {
     if (!project) return;
     try {
-      const id = await api.startExport(project.id, es);
+      const id = await api.startExport(project.id, { ...es, embedCaptions: es.embedCaptions && hasTranscript });
       setJobId(id);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -177,9 +195,19 @@ export function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               options={(["128", "160", "192", "256", "320"] as const).map((v) => ({ value: v as "192", label: `${v} kbps` }))} /></Field>
           </div>
           {es.quality === "custom" && <Field label="Video bitrate"><NumberInput value={es.bitrateKbps ?? 8000} min={500} max={100000} step={500} onChange={(v) => set({ bitrateKbps: v })} suffix="kbps" /></Field>}
+          <Field label="Audio clean-up" hint={es.audioCleanup === "off" ? "Fan hum, AC noise and desk rumble stay as recorded" : "Applied on export only (preview plays the original). Never mutes quiet speech."}>
+            <Select value={es.audioCleanup} options={CLEANUP} onChange={(v) => set({ audioCleanup: v })} />
+          </Field>
+          <Field label="Loudness" hint={es.loudness === "off" ? "Audio levels are exported as recorded" : "Measures the whole lecture first, then applies one gain where possible, so the voice stays natural. The result is measured again and written to the cut report."}>
+            <Select value={es.loudness} options={LOUDNESS} onChange={(v) => set({ loudness: v })} />
+          </Field>
           <Field label="Range">
             <Segmented value={es.range} options={[{ value: "all", label: "Whole lecture" }, { value: "inout", label: "In → Out marks", disabled: !ioValid }]} onChange={(v) => setEs((c) => ({ ...c, range: v, inUs, outUs }))} />
           </Field>
+          <Row label="Embed chapters" hint={es.range === "all" ? "Part and recording chapters, timed on the edited lecture (see the Chapters tab)" : "Only for whole-lecture exports"}><Switch checked={es.embedChapters && es.range === "all"} disabled={es.range !== "all"} onChange={(v) => setEs((c) => ({ ...c, embedChapters: v }))} /></Row>
+          <Row label="Embed captions" hint={!hasTranscript ? "Transcribe the lecture first (Text tab)" : es.range === "all" ? "Soft subtitle track from the transcript; viewers can switch it on. Upload the .srt to YouTube separately." : "Only for whole-lecture exports"}>
+            <Switch checked={es.embedCaptions && es.range === "all" && hasTranscript} disabled={es.range !== "all" || !hasTranscript} onChange={(v) => setEs((c) => ({ ...c, embedCaptions: v }))} />
+          </Row>
           <Row label="Write cut report (JSON)" hint="Lists every trim, join and overlay next to the video"><Switch checked={es.writeReport} onChange={(v) => setEs((c) => ({ ...c, writeReport: v }))} /></Row>
 
           <div className="flex items-center gap-4 rounded-md border border-border bg-bg/60 p-3 text-xs">

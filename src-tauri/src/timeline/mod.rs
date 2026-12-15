@@ -1,3 +1,4 @@
+pub mod chapters;
 pub mod layout;
 pub mod model;
 pub mod ops;

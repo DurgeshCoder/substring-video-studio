@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { filmTileStyle } from "@/components/FilmTile";
-import type { Asset, PartLayout, Suggestion } from "@/ipc/types";
+import type { Asset, PartLayout, Protection, Suggestion } from "@/ipc/types";
 import { cn } from "@/lib/utils";
 import { useEditor } from "@/stores/editor";
 import type { Viewport } from "./Timeline";
@@ -51,10 +51,25 @@ function SuggestionZones({ sugg, inUs, outUs, pps }: { sugg: Suggestion[]; inUs:
   );
 }
 
+/** Protected source ranges: a green band along the top of the filmstrip. */
+function ProtectionBands({ prots, inUs, outUs, pps }: { prots: Protection[]; inUs: number; outUs: number; pps: number }) {
+  return (
+    <>
+      {prots.map((p) => {
+        const a = Math.max(p.startUs, inUs), b = Math.min(p.endUs, outUs);
+        if (b <= a) return null;
+        return <div key={p.id} title={`Protected: ${p.reason}`} className="pointer-events-none absolute top-[18px] z-[3] h-1.5 bg-keep"
+          style={{ left: ((a - inUs) / 1e6) * pps, width: Math.max(2, ((b - a) / 1e6) * pps) }} />;
+      })}
+    </>
+  );
+}
+
 export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
   const snap = useEditor((s) => s.snapshot);
   const assets = useEditor((s) => s.assets);
   const suggestions = useEditor((s) => s.suggestions);
+  const protections = useEditor((s) => s.protections);
   const selection = useEditor((s) => s.selection);
   const tool = useEditor((s) => s.tool);
   const [draft, setDraft] = useState<TrimDraft | null>(null);
@@ -159,6 +174,7 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
             </div>
             {asset && <Filmstrip asset={asset} inUs={inUs} pps={spps} left={left} width={width} vp={vp} />}
             <SuggestionZones sugg={sugg} inUs={inUs} outUs={outUs} pps={spps} />
+            <ProtectionBands prots={protections.filter((q) => q.assetId === p.assetId)} inUs={inUs} outUs={outUs} pps={spps} />
             {trimmedIn && <div className="absolute bottom-0 left-0 top-[18px] z-[2] w-1 bg-keep/70" title="Start trimmed" />}
             {trimmedOut && <div className="absolute bottom-0 right-0 top-[18px] z-[2] w-1 bg-keep/70" title="End trimmed" />}
             {tool === "select" && <>

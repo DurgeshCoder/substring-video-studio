@@ -5,6 +5,7 @@ use crate::db::{self, AssetRow, ProjectSummary, Suggestion};
 use crate::error::{AppError, AppResult};
 use crate::media::{probe, thumbs};
 use crate::ordering;
+use crate::policy::{self, Protection};
 use crate::render::{compile, export};
 use crate::state::{self, AppState, JobCtx};
 use crate::timeline::{self, Join, JoinKind, Layout, Op, Part, SpeechBounds, Timeline};
@@ -43,6 +44,8 @@ pub struct ProjectBundle {
     pub suggestions: Vec<Suggestion>,
     pub snapshot: Snapshot,
     pub order: OrderInfo,
+    /// Active protected source ranges (policy.rs).
+    pub protections: Vec<Protection>,
 }
 
 pub fn tools_for(state: &AppState) -> AppResult<Tools> {
@@ -94,12 +97,13 @@ fn order_info(state: &AppState, project_id: &str, assets: &[AssetRow]) -> AppRes
 }
 
 pub fn bundle(app: &AppHandle, state: &AppState, project_id: &str) -> AppResult<ProjectBundle> {
-    let (project, assets, suggestions) = {
+    let (project, assets, suggestions, protections) = {
         let c = state.conn()?;
         (
             db::project_summary(&c, project_id)?,
             db::list_assets(&c, project_id)?,
             db::list_suggestions(&c, project_id)?,
+            db::list_protections(&c, project_id)?,
         )
     };
     allow_assets(app, &assets);
@@ -110,6 +114,7 @@ pub fn bundle(app: &AppHandle, state: &AppState, project_id: &str) -> AppResult<
         assets,
         suggestions,
         order,
+        protections,
     })
 }
 
@@ -382,6 +387,61 @@ pub fn redo(state: &AppState, project_id: &str) -> AppResult<Snapshot> {
     snapshot(state, project_id)
 }
 
+/// Protected ranges win over any suggestion that would remove or speed up content.
+fn refuse_if_protected(prots: &[Protection], s: &Suggestion) -> AppResult<()> {
+    match policy::overlapping(prots, &s.asset_id, s.start_us, s.end_us) {
+        Some(p) => Err(AppError::Invalid(format!(
+            "Kept: this range overlaps a protected range ({}, {:.1}–{:.1} s). Remove the protection first if you really want to change it.",
+            p.reason,
+            p.start_us as f64 / 1e6,
+            p.end_us as f64 / 1e6
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Protects the source content shown in output range [start, end) (one row per
+/// source span; crossfades protect both sides).
+pub fn protect_output_range(state: &AppState, project_id: &str, start_us: i64, end_us: i64, reason: &str) -> AppResult<Vec<Protection>> {
+    let reason = reason.trim();
+    if reason.is_empty() || reason.chars().count() > 200 {
+        return Err(AppError::Invalid("Give the protection a short reason (1–200 characters)".into()));
+    }
+    if end_us - start_us < 100_000 {
+        return Err(AppError::InvalidRange("Mark an In → Out range of at least 0.1 s".into()));
+    }
+    let snap = snapshot(state, project_id)?;
+    let spans = policy::output_range_to_source(&snap.layout, start_us, end_us);
+    if spans.is_empty() {
+        return Err(AppError::InvalidRange("That range is outside the lecture".into()));
+    }
+    let c = state.conn()?;
+    let tx = c.unchecked_transaction()?;
+    for (asset_id, s, e) in spans {
+        db::insert_protection(
+            &tx,
+            project_id,
+            &Protection {
+                id: uuid::Uuid::new_v4().to_string(),
+                asset_id,
+                start_us: s,
+                end_us: e,
+                reason: reason.to_string(),
+                origin: "user".into(),
+                created_at: db::now(),
+            },
+        )?;
+    }
+    tx.commit()?;
+    db::list_protections(&c, project_id)
+}
+
+pub fn remove_protection(state: &AppState, project_id: &str, id: &str) -> AppResult<Vec<Protection>> {
+    let c = state.conn()?;
+    db::revoke_protection(&c, project_id, id)?;
+    db::list_protections(&c, project_id)
+}
+
 /// Builds the SetTrim op that applies (or reverts) a trim suggestion.
 /// Op for an approved silent gap: cut it or speed it up (creator's setting).
 fn gap_op(t: &Timeline, s: &Suggestion, g: &crate::settings::GapSettings) -> AppResult<Op> {
@@ -473,21 +533,28 @@ pub fn resolve_suggestion(
 ) -> AppResult<(Snapshot, Vec<Suggestion>)> {
     {
         let c = state.conn()?;
-        let s = db::get_suggestion(&c, id)?;
+        let s = db::get_suggestion(&c, project_id, id)?;
         let h = db::head(&c, project_id)?;
         if h.seq != expected_seq {
             return Err(AppError::StaleRevision);
         }
         let wanted = if approve { "approved" } else { "rejected" };
-        if s.kind == "silent_gap" && s.status != wanted {
+        if approve && s.status != "approved" {
+            refuse_if_protected(&db::list_protections(&c, project_id)?, &s)?;
+        }
+        let cuts_range = s.kind == "silent_gap" || db::SPEECH_KINDS.contains(&s.kind.as_str()) || db::AI_KINDS.contains(&s.kind.as_str());
+        if cuts_range && s.status != wanted {
             if s.status == "approved" {
                 return Err(AppError::Invalid(
-                    "This gap is already applied — use Undo (⌘Z) to bring it back".into(),
+                    "This cut is already applied — use Undo (⌘Z) to bring it back".into(),
                 ));
             }
             if approve {
-                let gaps = db::get_settings(&c)?.gaps;
-                let op = gap_op(&h.timeline, &s, &gaps)?;
+                let op = if s.kind == "silent_gap" {
+                    gap_op(&h.timeline, &s, &db::get_settings(&c)?.gaps)?
+                } else {
+                    crate::speech::suggestion_op(&c, &h.timeline, &s)?
+                };
                 let next = timeline::apply(&h.timeline, &op)?;
                 db::commit(&c, project_id, h.seq, &next, &op, "user")?;
             }
@@ -520,9 +587,12 @@ pub fn approve_all_safe(state: &AppState, project_id: &str, expected_seq: i64) -
         if h.seq != expected_seq {
             return Err(AppError::StaleRevision);
         }
+        let prots = db::list_protections(&c, project_id)?;
+        // Suggestions touching a protected range stay pending (policy.rs).
         let pending: Vec<Suggestion> = db::list_suggestions(&c, project_id)?
             .into_iter()
-            .filter(|s| s.status == "pending" && !s.needs_review && s.kind != "silent_gap")
+            .filter(|s| s.status == "pending" && !s.needs_review && matches!(s.kind.as_str(), "trim_start" | "trim_end"))
+            .filter(|s| policy::overlapping(&prots, &s.asset_id, s.start_us, s.end_us).is_none())
             .collect();
         let mut t = h.timeline.clone();
         let mut ops = Vec::new();
@@ -545,6 +615,125 @@ pub fn approve_all_safe(state: &AppState, project_id: &str, expected_seq: i64) -
         }
     }
     Ok((snapshot(state, project_id)?, db::list_suggestions(&*state.conn()?, project_id)?))
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkApproval {
+    pub snapshot: Snapshot,
+    pub suggestions: Vec<Suggestion>,
+    pub applied: usize,
+    /// Why each skipped suggestion stayed pending.
+    pub skipped: Vec<String>,
+}
+
+/// The creator approves a listed set of pending suggestions at once. Applied
+/// as one undoable revision; any that touch a protected range or no longer fit
+/// the timeline stay pending and are reported.
+pub fn approve_many(state: &AppState, project_id: &str, ids: &[String], expected_seq: i64) -> AppResult<BulkApproval> {
+    if ids.len() > 2000 {
+        return Err(AppError::Invalid("Too many suggestions in one approval".into()));
+    }
+    let (applied, skipped) = {
+        let c = state.conn()?;
+        let h = db::head(&c, project_id)?;
+        if h.seq != expected_seq {
+            return Err(AppError::StaleRevision);
+        }
+        let prots = db::list_protections(&c, project_id)?;
+        let gaps = db::get_settings(&c)?.gaps;
+        let mut list: Vec<Suggestion> = Vec::new();
+        for id in ids {
+            let s = db::get_suggestion(&c, project_id, id)?;
+            if s.status == "pending" {
+                list.push(s);
+            }
+        }
+        // Edge trims first, then cuts in source order.
+        list.sort_by_key(|s| (!s.kind.starts_with("trim_"), s.asset_id.clone(), s.start_us));
+        let mut t = h.timeline.clone();
+        let mut ops = Vec::new();
+        let mut done: Vec<String> = Vec::new();
+        let mut skipped = Vec::new();
+        for s in &list {
+            if let Err(e) = refuse_if_protected(&prots, s) {
+                skipped.push(format!("{}: {e}", s.reason));
+                continue;
+            }
+            let op = if s.kind.starts_with("trim_") {
+                trim_op(&t, s, false)
+            } else if s.kind == "silent_gap" {
+                gap_op(&t, s, &gaps).map(Some)
+            } else {
+                crate::speech::suggestion_op(&c, &t, s).map(Some)
+            };
+            match op.and_then(|o| match o {
+                Some(o) => timeline::apply(&t, &o).map(|n| Some((o, n))),
+                None => Ok(None),
+            }) {
+                Ok(Some((o, n))) => {
+                    t = n;
+                    ops.push(o);
+                    done.push(s.id.clone());
+                }
+                Ok(None) => done.push(s.id.clone()),
+                Err(e) => skipped.push(format!("{}: {e}", s.reason)),
+            }
+        }
+        if !ops.is_empty() {
+            let op = Op::Batch {
+                label: format!("Approve {} suggestion(s)", done.len()),
+                ops,
+            };
+            let next = timeline::apply(&h.timeline, &op)?;
+            db::commit(&c, project_id, h.seq, &next, &op, "user")?;
+        }
+        for id in &done {
+            db::set_suggestion_status(&c, id, "approved")?;
+        }
+        (done.len(), skipped)
+    };
+    Ok(BulkApproval {
+        snapshot: snapshot(state, project_id)?,
+        suggestions: db::list_suggestions(&*state.conn()?, project_id)?,
+        applied,
+        skipped,
+    })
+}
+
+// ---------------- chapters ----------------
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterView {
+    #[serde(flatten)]
+    pub set: timeline::chapters::ChapterSet,
+    pub youtube_text: String,
+    pub total_us: i64,
+}
+
+fn chapter_set(snap: &Snapshot, assets: &[AssetRow]) -> timeline::chapters::ChapterSet {
+    let sources: Vec<timeline::chapters::ChapterSource> = assets
+        .iter()
+        .map(|a| timeline::chapters::ChapterSource {
+            asset_id: &a.id,
+            display_name: &a.display_name,
+            container: &a.info.chapters,
+        })
+        .collect();
+    timeline::chapters::generate(&snap.timeline, &snap.layout, &sources)
+}
+
+/// Chapters of the current edited timeline (recomputed from the head revision).
+pub fn chapters(state: &AppState, project_id: &str) -> AppResult<ChapterView> {
+    let snap = snapshot(state, project_id)?;
+    let assets = db::list_assets(&*state.conn()?, project_id)?;
+    let set = chapter_set(&snap, &assets);
+    Ok(ChapterView {
+        youtube_text: timeline::chapters::youtube_text(&set, snap.layout.total_us),
+        total_us: snap.layout.total_us,
+        set,
+    })
 }
 
 // ---------------- analysis job ----------------
@@ -616,7 +805,7 @@ pub fn start_analysis(app: &AppHandle, state: &AppState, project_id: &str, asset
     Ok(id)
 }
 
-fn analyze_asset(state: &AppState, project_id: &str, asset_id: &str, ctx: &JobCtx) -> AppResult<()> {
+pub(crate) fn analyze_asset(state: &AppState, project_id: &str, asset_id: &str, ctx: &JobCtx) -> AppResult<()> {
     let (asset, settings) = {
         let c = state.conn()?;
         db::set_analysis_status(&c, asset_id, "running")?;
@@ -844,7 +1033,39 @@ pub fn start_export(app: &AppHandle, state: &AppState, project_id: &str, es: com
     let ctx = state::start_job(app, state, Some(project_id), "export")?;
     let job_id = ctx.id();
     let filter_path = state.cache_dir.join("renders").join(format!("{job_id}.filtergraph"));
+    let measure_path = state.cache_dir.join("renders").join(format!("{job_id}.loudness.filtergraph"));
     std::fs::write(&filter_path, &compiled.filter)?;
+    // Chapters are timed on the whole edited lecture; an In→Out export would shift them.
+    let chapters_path = state.cache_dir.join("renders").join(format!("{job_id}.chapters.txt"));
+    let chapter_list = if es.embed_chapters && es.range == "all" {
+        let set = chapter_set(&snap, &assets);
+        if set.chapters.is_empty() {
+            None
+        } else {
+            std::fs::write(&chapters_path, timeline::chapters::ffmetadata(&set))?;
+            Some(set.chapters)
+        }
+    } else {
+        None
+    };
+    let embed = chapter_list.is_some();
+    // Soft captions follow the edited timeline; like chapters they need the whole lecture.
+    let captions_path = state.cache_dir.join("renders").join(format!("{job_id}.captions.srt"));
+    let caption_lang = if es.embed_captions && es.range == "all" {
+        let srt = crate::speech::caption_text(state, project_id, "srt", &Default::default())?;
+        std::fs::write(&captions_path, srt)?;
+        let langs: Vec<String> = db::list_transcripts(&*state.conn()?, project_id)?
+            .into_iter()
+            .map(|t| t.language)
+            .collect();
+        Some(match langs.first().map(String::as_str) {
+            Some("en") if langs.iter().all(|l| l == "en") => "eng",
+            Some("hi") if langs.iter().all(|l| l == "hi") => "hin",
+            _ => "und",
+        })
+    } else {
+        None
+    };
     let app2 = app.clone();
     let pid = project_id.to_string();
     let lock = state.render_lock.clone();
@@ -855,18 +1076,53 @@ pub fn start_export(app: &AppHandle, state: &AppState, project_id: &str, es: com
         let tmp = export::temp_path_for(&dest);
         let fps = compiled.fps_num as f64 / compiled.fps_den.max(1) as f64;
         let result: AppResult<Option<String>> = async {
-            ctx.progress(&st, "Rendering", Some(0.0));
-            let p1 = |p: f64| ctx.progress(&st, "Rendering", Some(p * 0.85));
-            export::render(&tools, &compiled, &filter_path, &tmp, &p1, &mut cancel).await?;
-            ctx.progress(&st, "validating", Some(0.85));
-            let p2 = |p: f64| ctx.progress(&st, "validating", Some(0.85 + p * 0.15));
-            let val = match export::validate(&tools, &tmp, compiled.expected_us, fps, full_decode, &p2, &mut cancel).await {
+            // Progress bands: [loudness measure] → render → validate → [loudness check].
+            let (m_band, r_end, v_end) = if compiled.loudness.is_some() {
+                (0.10, 0.85, 0.96)
+            } else {
+                (0.0, 0.85, 1.0)
+            };
+            let mut source_loudness = None;
+            if let Some(l) = &compiled.loudness {
+                ctx.progress(&st, "Measuring loudness", Some(0.0));
+                let pm = |p: f64| ctx.progress(&st, "Measuring loudness", Some(p * m_band));
+                let m = export::measure_loudness(&tools, l, &measure_path, compiled.expected_us, &pm, &mut cancel).await?;
+                std::fs::write(&filter_path, compiled.filter_with(m.as_ref()))?;
+                source_loudness = Some(m);
+            }
+            ctx.progress(&st, "Rendering", Some(m_band));
+            let p1 = |p: f64| ctx.progress(&st, "Rendering", Some(m_band + p * (r_end - m_band)));
+            let embeds = export::Embeds {
+                chapters: embed.then_some(chapters_path.as_path()),
+                captions: caption_lang.map(|l| (captions_path.as_path(), l)),
+            };
+            export::render_with(&tools, &compiled, &filter_path, embeds, &tmp, &p1, &mut cancel).await?;
+            ctx.progress(&st, "validating", Some(r_end));
+            let p2 = |p: f64| ctx.progress(&st, "validating", Some(r_end + p * (v_end - r_end)));
+            let mut val = match export::validate(&tools, &tmp, compiled.expected_us, fps, full_decode, &p2, &mut cancel).await {
                 Ok(v) => v,
                 Err(e) => {
                     let _ = tokio::fs::remove_file(&tmp).await;
                     return Err(e);
                 }
             };
+            if let (Some(l), Some(src), true) = (&compiled.loudness, source_loudness, val.ok) {
+                ctx.progress(&st, "Checking loudness", Some(v_end));
+                let p3 = |p: f64| ctx.progress(&st, "Checking loudness", Some(v_end + p * (1.0 - v_end)));
+                let out = match export::measure_file_loudness(&tools, &tmp, &l.target, compiled.expected_us, &p3, &mut cancel).await {
+                    Ok(o) => o,
+                    Err(e) => {
+                        let _ = tokio::fs::remove_file(&tmp).await;
+                        return Err(e);
+                    }
+                };
+                let rep = crate::render::loudness::report(l.target, src, out);
+                if let Some(tp) = rep.output_tp.filter(|tp| *tp > 0.0) {
+                    val.problems.push(format!("Output audio clips (true peak {tp:+.1} dBTP)"));
+                    val.ok = false;
+                }
+                val.loudness = Some(rep);
+            }
             if !val.ok {
                 let _ = tokio::fs::remove_file(&tmp).await;
                 return Err(AppError::ToolFailed(format!(
@@ -906,6 +1162,7 @@ pub fn start_export(app: &AppHandle, state: &AppState, project_id: &str, es: com
                     "outputDurationUs": compiled.expected_us,
                     "parts": parts, "joins": snap.layout.joins, "fadeIn": snap.layout.fade_in, "fadeOut": snap.layout.fade_out,
                     "overlays": snap.timeline.overlays.len(), "settings": es, "validation": val, "notes": compiled.notes,
+                    "chapters": chapter_list,
                 });
                 let rp = dest.with_extension("cutreport.json");
                 tokio::fs::write(&rp, serde_json::to_vec_pretty(&report)?).await?;
@@ -928,7 +1185,159 @@ pub fn start_export(app: &AppHandle, state: &AppState, project_id: &str, es: com
         }
         .await;
         let _ = std::fs::remove_file(&filter_path);
+        let _ = std::fs::remove_file(&measure_path);
+        let _ = std::fs::remove_file(&chapters_path);
+        let _ = std::fs::remove_file(&captions_path);
         state::finish_job(&st, &ctx, &result);
     });
     Ok(job_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::probe::MediaInfo;
+
+    const D: i64 = 60_000_000;
+
+    fn setup() -> (tempfile::TempDir, AppState, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::new(dir.path().to_path_buf()).unwrap();
+        let p = create_project(&st, "Lecture").unwrap().id;
+        let info = MediaInfo {
+            container: "mov".into(),
+            duration_us: D,
+            video_codec: "h264".into(),
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            variable_frame_rate: false,
+            pix_fmt: None,
+            keyframe_interval_us: None,
+            audio: vec![],
+            chapters: vec![],
+            size_bytes: 1,
+            preview_native: true,
+        };
+        let asset = AssetRow {
+            id: "A".into(),
+            project_id: p.clone(),
+            path: "/nonexistent/12.1.mp4".into(),
+            display_name: "12.1.mp4".into(),
+            size_bytes: 1,
+            duration_us: D,
+            info,
+            part_order: 0,
+            order_source: "user".into(),
+            analysis: None,
+            analysis_status: "done".into(),
+            filmstrip: None,
+            waveform_path: None,
+            preview_path: None,
+            missing: true,
+        };
+        db::insert_asset(&st.conn().unwrap(), &asset, "t").unwrap();
+        let part = Part {
+            id: "pa".into(),
+            asset_id: "A".into(),
+            source_in_us: 0,
+            source_out_us: D,
+            asset_duration_us: D,
+            speed: 1.0,
+        };
+        let join = Join {
+            kind: JoinKind::Cut,
+            duration_us: 0,
+        };
+        apply_edit(&st, &p, 0, Op::AddParts { parts: vec![part], join }).unwrap();
+        (dir, st, p)
+    }
+
+    fn sugg(id: &str, kind: &str, s: i64, e: i64) -> Suggestion {
+        Suggestion {
+            id: id.into(),
+            asset_id: "A".into(),
+            kind: kind.into(),
+            start_us: s,
+            end_us: e,
+            reason: "test".into(),
+            evidence: serde_json::json!({}),
+            needs_review: kind == "silent_gap",
+            status: "pending".into(),
+            created_at: db::now(),
+        }
+    }
+
+    #[test]
+    fn protected_ranges_win_over_suggestions() {
+        let (_d, st, p) = setup();
+        let items = [
+            sugg("start", "trim_start", 0, 2_000_000),
+            sugg("end", "trim_end", 58_000_000, D),
+            sugg("gap", "silent_gap", 20_000_000, 25_000_000),
+        ];
+        db::replace_suggestions(&st.conn().unwrap(), &p, "A", &items, "v").unwrap();
+        // Protect output 21–22 s (inside the gap) and 1–1.5 s (inside the start trim).
+        protect_output_range(&st, &p, 21_000_000, 22_000_000, "silent coding").unwrap();
+        let prots = protect_output_range(&st, &p, 1_000_000, 1_500_000, "intro slide").unwrap();
+        assert_eq!(prots.len(), 2);
+
+        let seq = snapshot(&st, &p).unwrap().seq;
+        let e = resolve_suggestion(&st, &p, "gap", true, seq).unwrap_err();
+        assert!(e.to_string().contains("protected"), "{e}");
+        // Bulk approval skips the protected start trim but applies the end trim.
+        let (snap, list) = approve_all_safe(&st, &p, seq).unwrap();
+        let status = |id: &str| list.iter().find(|s| s.id == id).unwrap().status.clone();
+        assert_eq!(status("start"), "pending");
+        assert_eq!(status("end"), "approved");
+        assert_eq!(snap.timeline.parts[0].source_in_us, 0, "protected start kept");
+        assert_eq!(snap.timeline.parts[0].source_out_us, 58_000_000);
+        // Keeping (rejecting) is always allowed.
+        resolve_suggestion(&st, &p, "gap", false, snap.seq).unwrap();
+        // Removing the protection makes the start trim approvable again; undo does not bring protections back.
+        let id = prots.iter().find(|x| x.reason == "intro slide").unwrap().id.clone();
+        assert_eq!(remove_protection(&st, &p, &id).unwrap().len(), 1);
+        let seq = snapshot(&st, &p).unwrap().seq;
+        let (snap, _) = resolve_suggestion(&st, &p, "start", true, seq).unwrap();
+        assert_eq!(snap.timeline.parts[0].source_in_us, 2_000_000);
+        undo(&st, &p).unwrap();
+        assert_eq!(db::list_protections(&st.conn().unwrap(), &p).unwrap().len(), 1);
+        // Suggestions of another project are not reachable.
+        let other = create_project(&st, "Other").unwrap().id;
+        assert!(resolve_suggestion(&st, &other, "end", false, 0).is_err());
+        // Validation of inputs.
+        assert!(protect_output_range(&st, &p, 0, 50_000, "x").is_err());
+        assert!(protect_output_range(&st, &p, 0, 1_000_000, "  ").is_err());
+        assert!(protect_output_range(&st, &p, 10 * D, 11 * D, "x").is_err());
+    }
+
+    #[test]
+    fn approve_many_is_one_undoable_revision_and_skips_protected() {
+        let (_d, st, p) = setup();
+        let items = [
+            sugg("start", "trim_start", 0, 2_000_000),
+            sugg("end", "trim_end", 58_000_000, D),
+            sugg("gap1", "silent_gap", 20_000_000, 25_000_000),
+            sugg("gap2", "silent_gap", 40_000_000, 45_000_000),
+        ];
+        db::replace_suggestions(&st.conn().unwrap(), &p, "A", &items, "v").unwrap();
+        // Output 41 s = source 41 s (nothing applied yet): protects gap2.
+        protect_output_range(&st, &p, 41_000_000, 42_000_000, "whiteboard").unwrap();
+        let before = snapshot(&st, &p).unwrap();
+        let ids: Vec<String> = ["start", "end", "gap1", "gap2"].iter().map(|s| s.to_string()).collect();
+        assert!(matches!(approve_many(&st, &p, &ids, before.seq + 7), Err(AppError::StaleRevision)));
+        let r = approve_many(&st, &p, &ids, before.seq).unwrap();
+        assert_eq!(r.applied, 3, "{:?}", r.skipped);
+        assert_eq!(r.skipped.len(), 1);
+        assert!(r.skipped[0].contains("protected"));
+        assert_eq!(r.snapshot.seq, before.seq + 1, "one revision");
+        let status = |id: &str| r.suggestions.iter().find(|s| s.id == id).unwrap().status.clone();
+        assert_eq!((status("gap1").as_str(), status("gap2").as_str()), ("approved", "pending"));
+        // Edited lecture: 2 s trimmed at the start, the tail trimmed, gap1 cut or sped up.
+        assert!(r.snapshot.layout.total_us < 56_000_000 - 1_000_000);
+        // One undo restores the whole timeline.
+        let u = undo(&st, &p).unwrap();
+        assert_eq!(u.timeline, before.timeline);
+    }
 }

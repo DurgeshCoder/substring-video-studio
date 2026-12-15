@@ -127,11 +127,72 @@ pub struct ToolSettings {
     pub ffprobe_path: Option<String>,
 }
 
+/// Local speech-to-text (whisper.cpp CLI). Nothing leaves the machine.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TranscriptionSettings {
+    /// auto | en | hi
+    pub language: String,
+    /// Explicit whisper-cli path; None = PATH / Homebrew.
+    pub whisper_path: Option<String>,
+    /// Explicit ggml model file; None = newest multilingual model in the app's models folder.
+    pub model_path: Option<String>,
+    /// Technical terms passed as the initial prompt so they are spelled correctly.
+    pub vocabulary: String,
+    pub threads: u32,
+    /// Words treated as filler sounds (review-only suggestions). Not "aa": in Hindi it means "come".
+    pub filler_words: Vec<String>,
+}
+
+impl Default for TranscriptionSettings {
+    fn default() -> Self {
+        Self {
+            language: "auto".into(),
+            whisper_path: None,
+            model_path: None,
+            vocabulary: "Java, Spring Boot, BeanFactory, ApplicationContext, Kubernetes, PostgreSQL, JavaScript, TypeScript, React, Node.js, API, JSON, SQL, Docker, Git, IntelliJ, VS Code".into(),
+            threads: 6,
+            filler_words: ["um", "umm", "uh", "uhh", "hmm", "erm", "aaa", "ah"].map(String::from).to_vec(),
+        }
+    }
+}
+
+/// Optional cloud/local LLM provider. Keys live in the OS keychain, never here.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiSettings {
+    /// none | anthropic | openai | gemini | ollama
+    pub provider: String,
+    pub model: String,
+    /// Ollama (or OpenAI-compatible) base URL.
+    pub base_url: String,
+    /// Explicit consent to send transcript text (never audio/video) to a cloud provider.
+    pub allow_cloud: bool,
+    /// Hard cap on the estimated cost of one AI run, USD.
+    pub max_cost_usd: f64,
+    pub timeout_secs: u32,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            provider: "none".into(),
+            model: String::new(),
+            base_url: "http://localhost:11434".into(),
+            allow_cloud: false,
+            max_cost_usd: 1.0,
+            timeout_secs: 120,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     #[serde(default)]
     pub gaps: GapSettings,
+    pub transcription: TranscriptionSettings,
+    pub ai: AiSettings,
     pub general: GeneralSettings,
     pub editing: EditingSettings,
     pub trim: TrimSettings,
@@ -166,6 +227,23 @@ impl Settings {
         }
         if !(1000..=30000).contains(&g.min_ms) || !(100..=1000).contains(&g.pad_ms) || !(1.5..=8.0).contains(&g.speed) {
             return e("Gap settings out of range (min 1–30 s, padding 0.1–1 s, speed 1.5–8×)");
+        }
+        let t = &self.transcription;
+        if !["auto", "en", "hi"].contains(&t.language.as_str()) {
+            return e("Transcription language must be auto, en or hi");
+        }
+        if !(1..=32).contains(&t.threads) || t.vocabulary.chars().count() > 1000 || t.filler_words.len() > 100 {
+            return e("Transcription settings out of range (threads 1–32, vocabulary ≤ 1000 characters)");
+        }
+        let a = &self.ai;
+        if !["none", "anthropic", "openai", "gemini", "ollama"].contains(&a.provider.as_str()) {
+            return e("Unknown AI provider");
+        }
+        if !(0.0..=100.0).contains(&a.max_cost_usd) || !(10..=600).contains(&a.timeout_secs) || a.model.len() > 100 {
+            return e("AI settings out of range (cost cap 0–100 USD, timeout 10–600 s)");
+        }
+        if a.provider == "ollama" && !(a.base_url.starts_with("http://localhost") || a.base_url.starts_with("http://127.0.0.1")) {
+            return e("Ollama must run on this computer (http://localhost…)");
         }
         for m in &self.trim.webcam_masks {
             if m.w <= 0.0 || m.h <= 0.0 || m.x < 0.0 || m.y < 0.0 || m.x + m.w > 1.0001 || m.y + m.h > 1.0001 {

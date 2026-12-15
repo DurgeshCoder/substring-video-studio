@@ -170,6 +170,28 @@ pub fn resolve_suggestion(
     Ok(ReviewResult { snapshot, suggestions })
 }
 
+/// The creator approves a listed set of suggestions as one undoable revision.
+#[tauri::command]
+pub fn approve_suggestions(
+    state: State<AppState>,
+    project_id: String,
+    suggestion_ids: Vec<String>,
+    expected_seq: i64,
+) -> AppResult<service::BulkApproval> {
+    service::approve_many(&state, &project_id, &suggestion_ids, expected_seq)
+}
+
+/// One-click Auto Edit: analysis, transcription, AI pack; results go to Review.
+#[tauri::command]
+pub fn start_auto_edit(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+    options: crate::auto_edit::AutoOptions,
+) -> AppResult<String> {
+    crate::auto_edit::start(&app, &state, &project_id, options)
+}
+
 #[tauri::command]
 pub fn approve_all_safe(state: State<AppState>, project_id: String, expected_seq: i64) -> AppResult<ReviewResult> {
     let (snapshot, suggestions) = service::approve_all_safe(&state, &project_id, expected_seq)?;
@@ -207,6 +229,27 @@ pub fn allow_image(app: AppHandle, path: String) -> AppResult<()> {
     }
     let _ = app.asset_protocol_scope().allow_file(p);
     Ok(())
+}
+
+#[tauri::command]
+pub fn protect_range(
+    state: State<AppState>,
+    project_id: String,
+    start_us: i64,
+    end_us: i64,
+    reason: String,
+) -> AppResult<Vec<crate::policy::Protection>> {
+    service::protect_output_range(&state, &project_id, start_us, end_us, &reason)
+}
+
+#[tauri::command]
+pub fn remove_protection(state: State<AppState>, project_id: String, id: String) -> AppResult<Vec<crate::policy::Protection>> {
+    service::remove_protection(&state, &project_id, &id)
+}
+
+#[tauri::command]
+pub fn get_chapters(state: State<AppState>, project_id: String) -> AppResult<service::ChapterView> {
+    service::chapters(&state, &project_id)
 }
 
 #[tauri::command]

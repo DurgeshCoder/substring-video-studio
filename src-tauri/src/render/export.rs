@@ -24,6 +24,9 @@ pub struct Validation {
     pub audio_codec: String,
     pub decode_checked: bool,
     pub problems: Vec<String>,
+    /// Measured output loudness when normalization was requested.
+    #[serde(default)]
+    pub loudness: Option<super::loudness::LoudnessReport>,
 }
 
 pub fn temp_path_for(dest: &Path) -> PathBuf {
@@ -96,12 +99,56 @@ pub async fn render(
     on_progress: &(dyn Fn(f64) + Send + Sync),
     cancel: &mut watch::Receiver<bool>,
 ) -> AppResult<()> {
+    render_with(tools, c, filter_path, Embeds::default(), tmp, on_progress, cancel).await
+}
+
+/// `chapters`: optional FFMETADATA file whose chapters are written into the output.
+/// Extra tracks written into the output: chapters (FFMETADATA) and a soft caption track (SRT → mov_text).
+#[derive(Default, Clone, Copy)]
+pub struct Embeds<'a> {
+    pub chapters: Option<&'a Path>,
+    /// (SRT file, ISO 639-2 language such as "eng" / "hin" / "und")
+    pub captions: Option<(&'a Path, &'a str)>,
+}
+
+pub async fn render_with(
+    tools: &Tools,
+    c: &Compiled,
+    filter_path: &Path,
+    embeds: Embeds<'_>,
+    tmp: &Path,
+    on_progress: &(dyn Fn(f64) + Send + Sync),
+    cancel: &mut watch::Receiver<bool>,
+) -> AppResult<()> {
     let mut cmd = crate::tools::cmd_async(&tools.ffmpeg);
     cmd.args(["-hide_banner", "-nostdin", "-y"]);
     cmd.args(&c.input_args);
+    let mut next_input = c.input_args.iter().filter(|a| *a == "-i").count();
+    let meta_index = embeds.chapters.map(|m| {
+        cmd.args(["-f", "ffmetadata", "-i"]).arg(m);
+        next_input += 1;
+        next_input - 1
+    });
+    let subs_index = embeds.captions.map(|(srt, _)| {
+        cmd.args(["-f", "srt", "-i"]).arg(srt);
+        next_input += 1;
+        next_input - 1
+    });
     cmd.arg("-/filter_complex").arg(filter_path);
     cmd.args(["-map", "[vout]", "-map", "[aout]"]);
+    if let Some(si) = subs_index {
+        cmd.args(["-map".to_string(), format!("{si}:s:0")]);
+    }
+    match meta_index {
+        Some(mi) => cmd.args(["-map_chapters".to_string(), mi.to_string()]),
+        None => cmd.args(["-map_chapters", "-1"]),
+    };
     cmd.args(&c.codec_args);
+    if let Some((_, lang)) = embeds.captions {
+        let lang: String = lang.chars().filter(|c| c.is_ascii_lowercase()).take(3).collect();
+        cmd.args(["-c:s", "mov_text", "-metadata:s:s:0"]).arg(format!("language={lang}"));
+        cmd.args(["-disposition:s:0", "0"]);
+    }
     cmd.args(["-progress", "pipe:1", "-nostats"]);
     cmd.arg(tmp);
     match run_with_progress(cmd, c.expected_us, on_progress, cancel).await {
@@ -111,6 +158,44 @@ pub async fn render(
             Err(e)
         }
     }
+}
+
+/// Loudness pass 1: decodes only the parts' audio through the same joins and
+/// measures the result. Writes the graph next to `graph_path`'s siblings.
+pub async fn measure_loudness(
+    tools: &Tools,
+    l: &super::compile::Loudness,
+    graph_path: &Path,
+    total_us: i64,
+    on_progress: &(dyn Fn(f64) + Send + Sync),
+    cancel: &mut watch::Receiver<bool>,
+) -> AppResult<Option<super::loudness::LoudnessMeasure>> {
+    tokio::fs::write(graph_path, &l.measure_graph).await?;
+    let mut cmd = crate::tools::cmd_async(&tools.ffmpeg);
+    cmd.args(["-hide_banner", "-nostdin", "-vn"]);
+    cmd.args(&l.measure_inputs);
+    cmd.arg("-/filter_complex").arg(graph_path);
+    cmd.args(["-map", "[ameas]", "-f", "null", "-progress", "pipe:1", "-nostats", "-"]);
+    let r = run_with_progress(cmd, total_us, on_progress, cancel).await;
+    let _ = tokio::fs::remove_file(graph_path).await;
+    super::loudness::parse_measure(&r?)
+}
+
+/// Measures the first audio stream of a rendered file (post-render check).
+pub async fn measure_file_loudness(
+    tools: &Tools,
+    file: &Path,
+    t: &super::loudness::LoudnessTarget,
+    total_us: i64,
+    on_progress: &(dyn Fn(f64) + Send + Sync),
+    cancel: &mut watch::Receiver<bool>,
+) -> AppResult<Option<super::loudness::LoudnessMeasure>> {
+    let mut cmd = crate::tools::cmd_async(&tools.ffmpeg);
+    cmd.args(["-hide_banner", "-nostdin", "-vn", "-i"])
+        .arg(file)
+        .args(["-map", "0:a:0", "-af", &super::loudness::measure_filter(t)])
+        .args(["-f", "null", "-progress", "pipe:1", "-nostats", "-"]);
+    super::loudness::parse_measure(&run_with_progress(cmd, total_us, on_progress, cancel).await?)
 }
 
 pub async fn validate(
@@ -148,6 +233,7 @@ pub async fn validate(
         audio_codec: a.and_then(|x| x["codec_name"].as_str()).unwrap_or("").into(),
         decode_checked: false,
         problems: vec![],
+        loudness: None,
     };
     if v.is_none() {
         val.problems.push("No video stream in output".into());

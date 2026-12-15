@@ -1,15 +1,23 @@
+pub mod ai;
+pub mod ai_service;
 pub mod analysis;
+pub mod auto_edit;
 pub mod commands;
+pub mod commands_ai;
+pub mod commands_speech;
 pub mod db;
 pub mod error;
 pub mod media;
 pub mod ordering;
+pub mod policy;
 pub mod render;
 pub mod service;
 pub mod settings;
+pub mod speech;
 pub mod state;
 pub mod timeline;
 pub mod tools;
+pub mod transcribe;
 
 use tauri::Manager;
 
@@ -47,10 +55,15 @@ pub fn run() {
             commands::redo_edit,
             commands::resolve_suggestion,
             commands::approve_all_safe,
+            commands::approve_suggestions,
+            commands::start_auto_edit,
             commands::start_analysis,
             commands::get_waveform,
             commands::save_overlay_raster,
             commands::allow_image,
+            commands::get_chapters,
+            commands::protect_range,
+            commands::remove_protection,
             commands::list_export_presets,
             commands::save_export_preset,
             commands::delete_export_preset,
@@ -58,6 +71,23 @@ pub fn run() {
             commands::start_export,
             commands::cancel_job,
             commands::list_jobs,
+            commands_speech::transcription_status,
+            commands_speech::start_transcription,
+            commands_speech::get_transcripts,
+            commands_speech::correct_word,
+            commands_speech::cut_words,
+            commands_speech::detect_speech_edits,
+            commands_speech::get_caption_cues,
+            commands_speech::export_captions,
+            commands_ai::ai_status,
+            commands_ai::set_ai_key,
+            commands_ai::delete_ai_key,
+            commands_ai::test_ai,
+            commands_ai::list_ollama_models,
+            commands_ai::start_ai_task,
+            commands_ai::get_ai_content,
+            commands_ai::save_ai_content,
+            commands_ai::apply_ai_chapter_titles,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Substring Video Studio");

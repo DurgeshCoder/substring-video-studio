@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, CheckCircle2, Cpu, Film, FolderOpen, HardDrive, Lock, RefreshCw, Scissors, Share, Timer, Keyboard, SlidersHorizontal, XCircle } from "lucide-react";
+import { ArrowLeft, AudioLines, Bot, CheckCircle2, Cpu, Film, FolderOpen, HardDrive, Lock, RefreshCw, Scissors, Share, Timer, Keyboard, SlidersHorizontal, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NumberInput, Row, Segmented, Select, Switch } from "@/components/ui/controls";
@@ -13,12 +13,15 @@ import { useApp } from "@/stores/app";
 import { JOIN_OPTIONS } from "@/features/transitions/TransitionsPanel";
 import { ShortcutList } from "@/features/help/ShortcutsDialog";
 import { isMac } from "@/lib/shortcuts";
+import { AiSettings, TranscriptionSettings } from "./SpeechAiSettings";
 
-type Section = "editing" | "trim" | "pauses" | "export" | "shortcuts" | "tools" | "storage" | "later";
+type Section = "editing" | "trim" | "pauses" | "transcription" | "ai" | "export" | "shortcuts" | "tools" | "storage" | "later";
 const SECTIONS: { id: Section; label: string; icon: ReactNode }[] = [
   { id: "editing", label: "Editing defaults", icon: <Film /> },
   { id: "trim", label: "Edge trim detection", icon: <Scissors /> },
   { id: "pauses", label: "Silent pauses", icon: <Timer /> },
+  { id: "transcription", label: "Transcription", icon: <AudioLines /> },
+  { id: "ai", label: "AI assistant", icon: <Bot /> },
   { id: "export", label: "Export", icon: <Share /> },
   { id: "shortcuts", label: "Keyboard shortcuts", icon: <Keyboard /> },
   { id: "tools", label: "FFmpeg", icon: <Cpu /> },
@@ -151,6 +154,8 @@ export function SettingsScreen() {
                 </div>
               </Card>
             )}
+            {section === "transcription" && <TranscriptionSettings s={s} patch={patch} Card={Card} />}
+            {section === "ai" && <AiSettings s={s} saved={saved} patch={patch} Card={Card} />}
             {section === "shortcuts" && (
               <Card title="Keyboard shortcuts" hint="Defaults follow Camtasia for Mac, so the keys you already know work here. Press ⌘/ anywhere to see this list. Rebinding comes in a later build.">
                 <ShortcutList />
@@ -212,7 +217,7 @@ export function SettingsScreen() {
             )}
             {section === "later" && (
               <Card title="Coming in later builds" hint="Shown so you know what is planned. None of these run in Build 1.">
-                {["Qualified Auto mode (hands-off trims after measured qualification)", "Auto cut of silent pauses without review (needs qualification)", "Retake detection", "Transcript, captions and Hindi/English subtitles", "Loudness normalization (−14 LUFS)", "Intro / outro templates", "Light theme"].map((n) => (
+                {["Qualified Auto mode (hands-off trims after measured qualification)", "Auto cut of silent pauses without review (needs qualification)", "Auto-apply speech edits without review (needs qualification)", "Burned-in captions (this FFmpeg build has no subtitle renderer)", "Intro / outro templates", "Light theme"].map((n) => (
                   <Tip key={n} content="Available in a later build">
                     <div className="flex cursor-not-allowed items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-faint opacity-70">
                       <span>{n}</span><Switch checked={false} onChange={() => {}} disabled />

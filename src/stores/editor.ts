@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { api } from "@/ipc/api";
-import type { AppError, Asset, JoinKind, Op, Overlay, OrderInfo, ProjectBundle, ProjectSummary, Snapshot, Suggestion } from "@/ipc/types";
+import type { AppError, Asset, JoinKind, Op, Overlay, OrderInfo, ProjectBundle, ProjectSummary, Protection, Snapshot, Suggestion } from "@/ipc/types";
 import { errorMessage } from "@/lib/utils";
 
 export type Selection =
@@ -10,13 +10,14 @@ export type Selection =
   | { type: "overlay"; id: string }
   | null;
 
-export type LeftTab = "media" | "overlays" | "transitions" | "review";
+export type LeftTab = "media" | "overlays" | "transitions" | "review" | "chapters" | "transcript" | "ai";
 export type Tool = "select" | "blade";
 
 interface EditorStore {
   project: ProjectSummary | null;
   assets: Asset[];
   suggestions: Suggestion[];
+  protections: Protection[];
   snapshot: Snapshot | null;
   order: OrderInfo | null;
   loading: boolean;
@@ -54,8 +55,11 @@ interface EditorStore {
   redo: () => Promise<void>;
   resolve: (id: string, approve: boolean) => Promise<void>;
   approveAll: () => Promise<void>;
-  /** Approves the listed pending pause suggestions one by one (each is its own undo step). */
+  /** Approves the listed pending suggestions together (one undo step; protected ones stay pending). */
   approvePauses: (ids: string[]) => Promise<void>;
+  /** Protects what the In → Out range shows (suggestions there can no longer be applied). */
+  protectInOut: (reason: string) => Promise<boolean>;
+  removeProtection: (id: string) => Promise<void>;
   importPaths: (paths: string[]) => Promise<void>;
   setSelection: (s: Selection) => void;
   setPlayhead: (us: number) => void;
@@ -78,7 +82,7 @@ interface EditorStore {
 }
 
 const initial = {
-  project: null, assets: [], suggestions: [], snapshot: null, order: null, loading: false, selection: null as Selection,
+  project: null, assets: [], suggestions: [], protections: [] as Protection[], snapshot: null, order: null, loading: false, selection: null as Selection,
   playheadUs: 0, playing: false, pxPerSec: 1, leftTab: "media" as LeftTab, tool: "select" as Tool, snapping: true,
   inUs: null, outUs: null, showLeft: true, showRight: true, draftRasters: {}, waveforms: {}, sourceMode: null,
   showTimeline: true, clipboard: null as Overlay | null, lastJoin: null as { kind: JoinKind; durationUs: number } | null,
@@ -108,7 +112,7 @@ export const useEditor = create<EditorStore>((set, get) => ({
   },
 
   applyBundle: (b) => {
-    set({ project: b.project, assets: b.assets, suggestions: b.suggestions, snapshot: b.snapshot, order: b.order });
+    set({ project: b.project, assets: b.assets, suggestions: b.suggestions, snapshot: b.snapshot, order: b.order, protections: b.protections ?? [] });
     b.assets.forEach((a) => {
       if (a.waveformPath && !get().waveforms[a.id]) void get().ensureWaveform(a.id);
     });
@@ -181,23 +185,41 @@ export const useEditor = create<EditorStore>((set, get) => ({
     }
   },
 
-  approvePauses: async (ids) => {
-    let ok = 0;
-    for (const id of ids) {
-      const { project, snapshot, suggestions } = get();
-      if (!project || !snapshot) return;
-      if (suggestions.find((s) => s.id === id)?.status !== "pending") continue;
-      try {
-        const r = await api.resolveSuggestion(project.id, id, true, snapshot.seq);
-        set({ snapshot: r.snapshot, suggestions: r.suggestions });
-        ok++;
-      } catch (e) {
-        if (isStale(e)) await get().refresh();
-        toast.error(`Stopped after ${ok} pause(s): ${errorMessage(e)}`);
-        return;
-      }
+  protectInOut: async (reason) => {
+    const { project, inUs, outUs } = get();
+    if (!project || inUs === null || outUs === null || outUs <= inUs) return false;
+    try {
+      set({ protections: await api.protectRange(project.id, inUs, outUs, reason) });
+      toast.success("Protected. Suggestions in this range will be kept.");
+      return true;
+    } catch (e) {
+      toast.error(errorMessage(e));
+      return false;
     }
-    toast.success(`${ok} pause(s) applied. Undo (⌘Z) reverts them one at a time.`);
+  },
+
+  removeProtection: async (id) => {
+    const p = get().project;
+    if (!p) return;
+    try {
+      set({ protections: await api.removeProtection(p.id, id) });
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  },
+
+  approvePauses: async (ids) => {
+    const { project, snapshot } = get();
+    if (!project || !snapshot || ids.length === 0) return;
+    try {
+      const r = await api.approveSuggestions(project.id, ids, snapshot.seq);
+      set({ snapshot: r.snapshot, suggestions: r.suggestions });
+      if (r.applied) toast.success(`${r.applied} edit(s) applied as one step. Undo (⌘Z) reverts them together.`);
+      if (r.skipped.length) toast.warning(`${r.skipped.length} kept for you to check:\n${r.skipped.slice(0, 3).join("\n")}`, { duration: 9000 });
+    } catch (e) {
+      if (isStale(e)) await get().refresh();
+      toast.error(errorMessage(e));
+    }
   },
 
   importPaths: async (paths) => {

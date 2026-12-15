@@ -1,6 +1,7 @@
 //! Compiles an immutable timeline snapshot + export settings into an ffmpeg
 //! argument list and filter script. No shell is involved anywhere.
 
+use super::loudness::{self, LoudnessMeasure, LoudnessTarget};
 use crate::error::{AppError, AppResult};
 use crate::media::probe::MediaInfo;
 use crate::timeline::{AnimKind, JoinKind, Layout, Overlay, Timeline};
@@ -27,6 +28,28 @@ pub struct ExportSettings {
     pub dest_path: String,
     pub overwrite: bool,
     pub write_report: bool,
+    /// off | youtube | course | podcast (render/loudness.rs).
+    pub loudness: String,
+    /// Write the lecture chapters (timeline/chapters.rs) into the file. Whole-lecture exports only.
+    pub embed_chapters: bool,
+    /// Add the transcript as a soft caption track (viewers can turn it on). Whole-lecture exports only.
+    pub embed_captions: bool,
+    /// off | light | voice: speech clean-up on export (see `cleanup_filter`).
+    pub audio_cleanup: String,
+}
+
+/// Export-only voice clean-up, applied to the joined lecture before loudness
+/// normalization: rumble high-pass and adaptive FFT denoise; "voice" adds a
+/// gentle compressor. Never a gate: quiet speech is never removed.
+pub fn cleanup_filter(name: &str) -> AppResult<Option<&'static str>> {
+    match name {
+        "" | "off" => Ok(None),
+        "light" => Ok(Some("highpass=f=80,afftdn=nr=12:tn=1")),
+        "voice" => Ok(Some(
+            "highpass=f=80,afftdn=nr=12:tn=1,acompressor=threshold=-24dB:ratio=2.5:attack=15:release=250",
+        )),
+        _ => Err(AppError::Invalid("Unknown audio clean-up option".into())),
+    }
 }
 
 impl Default for ExportSettings {
@@ -47,6 +70,10 @@ impl Default for ExportSettings {
             dest_path: String::new(),
             overwrite: false,
             write_report: true,
+            loudness: "off".into(),
+            embed_chapters: false,
+            embed_captions: false,
+            audio_cleanup: "off".into(),
         }
     }
 }
@@ -68,6 +95,28 @@ pub struct Compiled {
     pub fps_num: i64,
     pub fps_den: i64,
     pub notes: Vec<String>,
+    /// Set when loudness normalization is requested.
+    pub loudness: Option<Loudness>,
+}
+
+/// Two-pass loudness plan: an audio-only graph (same parts and joins as the
+/// render) to measure, and the placeholder in `filter` the measurement replaces.
+#[derive(Debug, Clone)]
+pub struct Loudness {
+    pub target: LoudnessTarget,
+    pub measure_inputs: Vec<String>,
+    pub measure_graph: String,
+    placeholder: String,
+}
+
+impl Compiled {
+    /// The render graph with second-pass loudnorm parameters filled in.
+    pub fn filter_with(&self, m: Option<&LoudnessMeasure>) -> String {
+        match &self.loudness {
+            Some(l) => self.filter.replacen(&l.placeholder, &loudness::apply_filter(&l.target, m), 1),
+            None => self.filter.clone(),
+        }
+    }
 }
 
 fn s(us: i64) -> String {
@@ -281,6 +330,9 @@ pub fn compile(
     let mut notes = Vec::new();
     let mut inputs: Vec<String> = Vec::new();
     let mut f = String::new();
+    // Audio-only copy of the part and join graph, for the loudness measurement pass.
+    let mut fa = String::new();
+    let loud_target = loudness::target(&es.loudness)?;
 
     if l.parts.len() != t.parts.len() {
         return Err(AppError::Invalid("Internal: layout does not match the timeline".into()));
@@ -322,17 +374,20 @@ pub fn compile(
         );
         match a.info.audio.get(audio_index.min(a.info.audio.len().saturating_sub(1))) {
             Some(tr) if !a.info.audio.is_empty() => {
-                let _ = writeln!(
-                    f,
+                let line = format!(
                     "[{i}:a:{}]asetpts=PTS-STARTPTS{aspeed},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={},atrim=duration={}{env}[a{i}];",
                     tr.audio_index,
                     s(r),
                     s(r)
                 );
+                let _ = writeln!(f, "{line}");
+                let _ = writeln!(fa, "{line}");
             }
             _ => {
                 notes.push(format!("Part {} has no audio; silence inserted.", i + 1));
-                let _ = writeln!(f, "anullsrc=r=48000:cl=stereo,atrim=duration={}[a{i}];", s(r));
+                let line = format!("anullsrc=r=48000:cl=stereo,atrim=duration={}[a{i}];", s(r));
+                let _ = writeln!(f, "{line}");
+                let _ = writeln!(fa, "{line}");
             }
         }
     }
@@ -357,9 +412,12 @@ pub fn compile(
                 s(jl.effective_us),
                 s(cur_len - jl.effective_us)
             );
-            let _ = writeln!(f, "[{ca}][a{next}]acrossfade=d={}:c1=tri:c2=tri[{oa}];", s(jl.effective_us));
+            let line = format!("[{ca}][a{next}]acrossfade=d={}:c1=tri:c2=tri[{oa}];", s(jl.effective_us));
+            let _ = writeln!(f, "{line}");
+            let _ = writeln!(fa, "{line}");
         } else {
             let _ = writeln!(f, "[{cv}][{ca}][v{next}][a{next}]concat=n=2:v=1:a=1[{ov}][{oa}];");
+            let _ = writeln!(fa, "[{ca}][a{next}]concat=n=2:v=0:a=1[{oa}];");
         }
         cur_len += nr - jl.effective_us;
         cv = ov;
@@ -369,6 +427,29 @@ pub fn compile(
         return Err(AppError::Invalid("Internal: render length differs from layout".into()));
     }
     let total = l.total_us;
+    let part_inputs = inputs.clone();
+
+    // Voice clean-up (both graphs, so loudness is measured on the cleaned audio).
+    if let Some(cf) = cleanup_filter(&es.audio_cleanup)? {
+        let _ = writeln!(f, "[{ca}]{cf}[aclean];");
+        let _ = writeln!(fa, "[{ca}]{cf}[aclean];");
+        ca = "aclean".into();
+    }
+
+    // Loudness: normalize the joined lecture before the lecture fades, so the
+    // fades (and their silence at the very start/end) are kept as designed.
+    let loud = loud_target.map(|t| {
+        let placeholder = loudness::placeholder(&t);
+        let _ = writeln!(f, "[{ca}]{placeholder}[anorm];");
+        let _ = write!(fa, "[{ca}]{}[ameas]", loudness::measure_filter(&t));
+        ca = "anorm".into();
+        Loudness {
+            target: t,
+            measure_inputs: part_inputs,
+            measure_graph: std::mem::take(&mut fa),
+            placeholder,
+        }
+    });
 
     // Lecture fades.
     let mut vf = Vec::new();
@@ -540,6 +621,7 @@ pub fn compile(
         fps_num: fn_,
         fps_den: fd,
         notes,
+        loudness: loud,
     })
 }
 
@@ -639,6 +721,25 @@ mod tests {
             },
         );
         (t, l, assets)
+    }
+
+    #[test]
+    fn audio_cleanup_runs_before_loudness_in_both_graphs() {
+        let (t, l, a) = setup(JoinKind::Cut);
+        let es = ExportSettings {
+            audio_cleanup: "voice".into(),
+            loudness: "course".into(),
+            ..Default::default()
+        };
+        let c = compile(&t, &l, &a, 0, &es, false, false).unwrap();
+        let clean = c.filter.find("afftdn").expect("cleanup in render graph");
+        assert!(clean < c.filter.find("[anorm]").unwrap());
+        assert!(c.loudness.unwrap().measure_graph.contains("afftdn"), "measured after cleanup");
+        let bad = ExportSettings {
+            audio_cleanup: "gate".into(),
+            ..Default::default()
+        };
+        assert!(compile(&t, &l, &a, 0, &bad, false, false).is_err());
     }
 
     #[test]

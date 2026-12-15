@@ -1,0 +1,32 @@
+# Changelog
+
+## Unreleased (2026-12-14)
+### Fixed
+- Timestamps no longer use part file names: once topic chapters are approved they are the only chapters (part names and recording markers are not used); the first topic is moved to 0:00. The publish kit leaves timestamps out until topic chapters are approved.
+- AI requests sent the Content-Type header twice, so OpenAI rejected every call with "you must provide a model parameter". Now sent once; regression test covers all four providers.
+- Analysis failed on any part with a long mid-part pause: the database refused `silent_gap` suggestions. Migration v2 rebuilds the suggestions table (rows kept).
+- Resolving a suggestion now checks that it belongs to the open project.
+- Exports no longer copy part 1's own chapter markers (at source times) into the output.
+
+### Added
+- Auto Edit (Review tab): one click runs edge/pause analysis, transcription with filler/repeat/retake detection, the AI publishing pack and optional AI fumble review. Nothing is applied until you approve; "Approve all N edits" applies them as one undo step and leaves protected ones pending.
+- AI topic chapters: the AI names the transcript line where each new topic starts; timestamps come from the transcript, chapters are approved in the AI tab and follow later cuts.
+- YouTube publish kit in the AI tab: pick a title, copy description with timestamps and tags, or copy all.
+- Database backup before any schema upgrade (`<db>.pre-vN.bak`).
+- Loudness normalization on export: Off / Course (−16 LUFS, −1.5 dBTP) / YouTube (−14 LUFS, −1 dBTP) / Podcast (−16 LUFS, LRA 7). Two-pass EBU R128; the output is measured again and the result is stored in the export validation and cut report. Exports whose normalized audio clips (> 0 dBTP) fail validation.
+- Chapters tab: one chapter per recorded part plus OBS chapter markers, timed on the edited lecture (follows trims, cuts and speed-ups). Rename (undoable), copy "00:00 Title" lines for YouTube, and embed chapters in the exported MP4.
+- Protected ranges: mark In → Out around content that must stay (silent coding, a diagram). Suggestions overlapping a protection cannot be applied, are skipped by "approve all", and show as Protected. Protections survive undo and re-analysis.
+- Transcription on this computer with whisper.cpp (Homebrew) — Hindi, English and Hinglish, word-level timing, technical vocabulary. Audio never leaves the machine.
+- Text tab: searchable transcript; click a word to jump; shift-click to select and cut words (one undo step); double-click to correct spelling; cut words shown struck through; captions (.srt / .vtt) timed on the edited lecture.
+- Review → Speech edits: fillers, accidentally repeated words, and retakes ("sorry…", "nahi…", restarts), all review-only.
+- AI tab (optional): Claude, OpenAI, Gemini or local Ollama writes title options, YouTube description (copied with chapter times), tags, summary, learning outcomes, a quiz and chapter titles, and can propose fumbles for review. API keys are stored in the macOS Keychain; cloud use needs an explicit consent switch; each run stops before passing a cost limit.
+- Export: soft caption track, voice clean-up (Light / Voice), hard cuts get an 8 ms declick ramp.
+
+### Changed
+- "aa" is no longer a default filler word (it is Hindi for "come").
+
+### Database
+- Schema v2 (suggestion kinds), v3 (`protected_ranges`), v4 (`transcripts`, speech suggestion kinds, `ai_usage`, `ai_content`), v5 (`ai_cut` kind). Verified on a copy of a real database (v2 → v5, counts unchanged).
+
+## 2026-12-12
+- Windows support and release workflow; rename to Substring Video Studio; Camtasia shortcuts; silent pauses in Review; speed-up; zoom/blur animations; Build 1 (see PROJECT_PLAN evidence log).

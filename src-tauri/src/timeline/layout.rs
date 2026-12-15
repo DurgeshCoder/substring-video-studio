@@ -58,6 +58,9 @@ pub struct Layout {
 const AUDIO_GUARD_TAIL_US: Us = 150_000;
 const AUDIO_GUARD_LEAD_US: Us = 100_000;
 const MIN_AUDIO_FADE_US: Us = 50_000;
+/// Every hard cut gets at least this audio ramp on both sides so it never clicks
+/// (inaudible as a fade; matters for word-level cuts in the middle of a sentence).
+pub const DECLICK_US: Us = 8_000;
 
 /// A part's effective source range plus the speech bounds inside it.
 #[derive(Clone, Copy)]
@@ -210,6 +213,12 @@ pub fn compute(t: &Timeline, speech: &HashMap<String, SpeechBounds>) -> Layout {
             audio_tail_fade_us: if i + 1 < n { fade(ef.tail(), AUDIO_GUARD_TAIL_US) } else { 0 },
         });
     }
+    for (k, j) in joins.iter().enumerate() {
+        if j.effective_us == 0 {
+            parts[k].audio_tail_fade_us = parts[k].audio_tail_fade_us.max(DECLICK_US);
+            parts[k + 1].audio_lead_fade_us = parts[k + 1].audio_lead_fade_us.max(DECLICK_US);
+        }
+    }
     let total = cursor.max(0);
     let (fade_in, fade_out) = match (eff.first(), eff.last()) {
         (Some(first), Some(last)) => {
@@ -243,6 +252,16 @@ pub fn output_to_source(l: &Layout, out_us: Us) -> Option<(usize, Us)> {
     Some((idx, p.source_in_us + ((out_us - p.out_start_us) as f64 * p.speed).round() as Us))
 }
 
+/// Output time of a source instant, or None if that instant was cut out (or
+/// the asset is not on the timeline). The first occurrence wins when an asset
+/// is used more than once. Inverse of `output_to_source` for kept content.
+pub fn source_to_output(l: &Layout, asset_id: &str, src_us: Us) -> Option<Us> {
+    l.parts
+        .iter()
+        .find(|p| p.asset_id == asset_id && src_us >= p.source_in_us && src_us < p.source_out_us)
+        .map(|p| p.out_start_us + ((src_us - p.source_in_us) as f64 / p.speed.max(1.0)).round() as Us)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +285,7 @@ mod tests {
             fade_out_us: 1_000_000,
             overlays: vec![],
             join_pause_us: 0,
+            ..Default::default()
         }
     }
 
@@ -379,6 +399,48 @@ mod tests {
         assert_eq!(output_to_source(&l, 15_000_000), None);
     }
 
+    #[test]
+    fn source_to_output_round_trips_and_reports_cuts() {
+        // Asset a: kept [1 s, 4 s) at 1×, then [6 s, 10 s) at 2×; asset b whole.
+        let mut fast = part("p2", "a", 6_000_000, 10_000_000, 10_000_000);
+        fast.speed = 2.0;
+        let t = Timeline {
+            parts: vec![
+                part("p1", "a", 1_000_000, 4_000_000, 10_000_000),
+                fast,
+                part("p3", "b", 0, 5_000_000, 5_000_000),
+            ],
+            joins: vec![
+                Join {
+                    kind: JoinKind::Cut,
+                    duration_us: 0,
+                },
+                Join {
+                    kind: JoinKind::Cut,
+                    duration_us: 0,
+                },
+            ],
+            join_pause_us: 0,
+            ..Default::default()
+        };
+        let l = compute(&t, &HashMap::new());
+        assert_eq!(source_to_output(&l, "a", 1_000_000), Some(0));
+        assert_eq!(source_to_output(&l, "a", 2_500_000), Some(1_500_000));
+        assert_eq!(source_to_output(&l, "a", 5_000_000), None, "cut range has no output time");
+        assert_eq!(
+            source_to_output(&l, "a", 8_000_000),
+            Some(3_000_000 + 1_000_000),
+            "2× part halves offsets"
+        );
+        assert_eq!(source_to_output(&l, "b", 0), Some(5_000_000));
+        assert_eq!(source_to_output(&l, "zzz", 0), None);
+        for out in [0, 1_234_567, 3_500_000, 5_000_000, 9_999_999] {
+            let (i, src) = output_to_source(&l, out).unwrap();
+            let back = source_to_output(&l, &l.parts[i].asset_id, src).unwrap();
+            assert!((back - out).abs() <= 1, "{out} -> {src} -> {back}");
+        }
+    }
+
     fn sp(pairs: &[(&str, Us, Us)]) -> HashMap<String, SpeechBounds> {
         pairs
             .iter()
@@ -408,6 +470,24 @@ mod tests {
         assert_eq!(l.joins[0].tightened_us, 0);
         assert_eq!(l.joins[0].speech_gap_us, Some(800_000 + 900_000 - 400_000));
         assert_eq!((l.parts[0].audio_tail_fade_us, l.parts[1].audio_lead_fade_us), (0, 0));
+    }
+
+    #[test]
+    fn hard_cuts_get_declick_ramps_only_inside_the_lecture() {
+        let t = tl(
+            vec![
+                part("p1", "a", 0, 5_000_000, 5_000_000),
+                part("p2", "a", 6_000_000, 9_000_000, 9_000_000),
+            ],
+            JoinKind::Cut,
+            0,
+        );
+        let l = compute(&t, &HashMap::new());
+        assert_eq!(
+            (l.parts[0].audio_tail_fade_us, l.parts[1].audio_lead_fade_us),
+            (DECLICK_US, DECLICK_US)
+        );
+        assert_eq!((l.parts[0].audio_lead_fade_us, l.parts[1].audio_tail_fade_us), (0, 0));
     }
 
     #[test]

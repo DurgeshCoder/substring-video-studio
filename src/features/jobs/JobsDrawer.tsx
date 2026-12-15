@@ -13,6 +13,8 @@ function Icon({ j }: { j: Job }) {
   return <Loader2 className="size-4 animate-spin text-accent" />;
 }
 
+const JOB_LABEL: Record<string, string> = { analysis: "Analysis", export: "Export", transcription: "Transcription", ai: "AI assistant", auto_edit: "Auto Edit" };
+
 export function JobsDrawer() {
   const open = useApp((s) => s.jobsOpen);
   const setOpen = useApp((s) => s.setJobsOpen);
@@ -35,7 +37,7 @@ export function JobsDrawer() {
                 <div key={j.id} className="rounded-lg border border-border bg-raised/50 p-3">
                   <div className="flex items-center gap-2">
                     <Icon j={j} />
-                    <span className="text-[13px] font-medium capitalize">{j.kind}</span>
+                    <span className="text-[13px] font-medium">{JOB_LABEL[j.kind] ?? j.kind}</span>
                     <span className="text-[11px] text-faint">{j.status}</span>
                     <span className="flex-1" />
                     <span className="text-[10px] text-faint">{new Date(j.createdAt).toLocaleTimeString()}</span>

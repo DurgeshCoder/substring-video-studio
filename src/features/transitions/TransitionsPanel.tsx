@@ -110,7 +110,7 @@ export function TransitionsPanel() {
 
       <section>
         <SectionTitle>Later builds</SectionTitle>
-        {["Wipes, zooms & stylised transitions", "Loudness normalization", "Background music ducking"].map((n) => (
+        {["Wipes, zooms & stylised transitions", "Background music ducking"].map((n) => (
           <Tip key={n} content="Available in a later build"><div className="mb-1 flex cursor-not-allowed items-center gap-2 rounded-md border border-border px-2 py-1.5 text-[11px] text-faint opacity-60"><span className="flex-1">{n}</span><Lock className="size-3" /></div></Tip>
         ))}
       </section>

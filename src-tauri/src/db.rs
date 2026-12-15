@@ -62,6 +62,85 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE TABLE app_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL);
     "#,
+    // v2: v1's CHECK rejected 'silent_gap', so analysis failed on any part with
+    // a mid-part pause. SQLite cannot alter a CHECK: rebuild the table, keep rows.
+    r#"
+    CREATE TABLE suggestions_v2 (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      asset_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN ('trim_start','trim_end','silent_gap')),
+      start_us INTEGER NOT NULL CHECK(start_us>=0), end_us INTEGER NOT NULL CHECK(end_us>start_us),
+      reason TEXT NOT NULL, evidence_json TEXT NOT NULL, needs_review INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','stale')),
+      analysis_version TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT
+    );
+    INSERT INTO suggestions_v2 SELECT id,project_id,asset_id,kind,start_us,end_us,reason,evidence_json,needs_review,status,analysis_version,created_at,resolved_at FROM suggestions;
+    DROP TABLE suggestions;
+    ALTER TABLE suggestions_v2 RENAME TO suggestions;
+    CREATE INDEX suggestions_project ON suggestions(project_id, status, start_us);
+    "#,
+    // v3: protected source ranges (DATABASE_DESIGN). Independent of undo history:
+    // undoing an edit never removes a protection.
+    r#"
+    CREATE TABLE protected_ranges (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      asset_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+      start_us INTEGER NOT NULL CHECK(start_us>=0), end_us INTEGER NOT NULL CHECK(end_us>start_us),
+      reason TEXT NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('user','analysis')),
+      created_at TEXT NOT NULL, revoked_at TEXT
+    );
+    CREATE INDEX protected_project ON protected_ranges(project_id, asset_id, start_us);
+    "#,
+    // v4: transcripts (one per asset, JSON with stable segment/word ids), speech
+    // suggestion kinds, AI usage and generated content.
+    r#"
+    CREATE TABLE transcripts (
+      asset_id TEXT PRIMARY KEY REFERENCES media_assets(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      engine TEXT NOT NULL, model TEXT NOT NULL, language TEXT NOT NULL,
+      config_key TEXT NOT NULL, json TEXT NOT NULL,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE suggestions_v4 (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      asset_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN ('trim_start','trim_end','silent_gap','filler','repeat','retake')),
+      start_us INTEGER NOT NULL CHECK(start_us>=0), end_us INTEGER NOT NULL CHECK(end_us>start_us),
+      reason TEXT NOT NULL, evidence_json TEXT NOT NULL, needs_review INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','stale')),
+      analysis_version TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT
+    );
+    INSERT INTO suggestions_v4 SELECT * FROM suggestions;
+    DROP TABLE suggestions;
+    ALTER TABLE suggestions_v4 RENAME TO suggestions;
+    CREATE INDEX suggestions_project ON suggestions(project_id, status, start_us);
+    CREATE TABLE ai_usage (
+      id TEXT PRIMARY KEY, project_id TEXT, provider TEXT NOT NULL, model TEXT NOT NULL,
+      purpose TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+      est_cost_usd REAL, ok INTEGER NOT NULL, error TEXT, created_at TEXT NOT NULL
+    );
+    CREATE TABLE ai_content (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      json TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    "#,
+    // v5: AI-proposed cuts get their own kind so re-running the rule-based
+    // detectors never discards (or duplicates) them.
+    r#"
+    CREATE TABLE suggestions_v5 (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      asset_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN ('trim_start','trim_end','silent_gap','filler','repeat','retake','ai_cut')),
+      start_us INTEGER NOT NULL CHECK(start_us>=0), end_us INTEGER NOT NULL CHECK(end_us>start_us),
+      reason TEXT NOT NULL, evidence_json TEXT NOT NULL, needs_review INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','stale')),
+      analysis_version TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT
+    );
+    INSERT INTO suggestions_v5 SELECT * FROM suggestions;
+    DROP TABLE suggestions;
+    ALTER TABLE suggestions_v5 RENAME TO suggestions;
+    CREATE INDEX suggestions_project ON suggestions(project_id, status, start_us);
+    "#,
 ];
 
 pub fn now() -> String {
@@ -71,8 +150,23 @@ pub fn now() -> String {
 pub fn open(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
+    backup_before_migration(&conn, path)?;
     migrate(&conn)?;
     Ok(conn)
+}
+
+/// DATABASE_DESIGN §1: copy an existing database before upgrading its schema.
+/// `VACUUM INTO` writes a consistent single-file copy (WAL included).
+fn backup_before_migration(conn: &Connection, path: &Path) -> AppResult<()> {
+    let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if v == 0 || v as usize >= MIGRATIONS.len() {
+        return Ok(());
+    }
+    let bak = path.with_extension(format!("pre-v{}.bak", MIGRATIONS.len()));
+    if !bak.exists() {
+        conn.execute("VACUUM INTO ?1", params![bak.to_string_lossy()])?;
+    }
+    Ok(())
 }
 
 pub fn open_memory() -> AppResult<Connection> {
@@ -440,12 +534,35 @@ pub fn set_filmstrip(c: &Connection, id: &str, fs: &Filmstrip) -> AppResult<()> 
 
 // ---------- suggestions ----------
 
+/// Suggestion kinds produced by audio/edge analysis.
+pub const EDGE_KINDS: &[&str] = &["trim_start", "trim_end", "silent_gap"];
+/// Suggestion kinds produced from the transcript (local rules or AI review).
+pub const SPEECH_KINDS: &[&str] = &["filler", "repeat", "retake"];
+/// Cuts proposed by an AI provider (review-only, replaced only by another AI run).
+pub const AI_KINDS: &[&str] = &["ai_cut"];
+
+/// Replaces the pending edge-analysis suggestions of an asset.
 pub fn replace_suggestions(c: &Connection, project_id: &str, asset_id: &str, items: &[Suggestion], version: &str) -> AppResult<()> {
+    replace_suggestions_of(c, project_id, asset_id, EDGE_KINDS, items, version)
+}
+
+/// Marks pending suggestions of `kinds` stale and inserts `items`, in one transaction.
+/// Suggestions of other kinds (another analysis) are left alone.
+pub fn replace_suggestions_of(
+    c: &Connection,
+    project_id: &str,
+    asset_id: &str,
+    kinds: &[&str],
+    items: &[Suggestion],
+    version: &str,
+) -> AppResult<()> {
     let tx = c.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE suggestions SET status='stale', resolved_at=?3 WHERE project_id=?1 AND asset_id=?2 AND status='pending'",
-        params![project_id, asset_id, now()],
-    )?;
+    for k in kinds {
+        tx.execute(
+            "UPDATE suggestions SET status='stale', resolved_at=?3 WHERE project_id=?1 AND asset_id=?2 AND status='pending' AND kind=?4",
+            params![project_id, asset_id, now(), k],
+        )?;
+    }
     for s in items {
         tx.execute(
             "INSERT INTO suggestions(id,project_id,asset_id,kind,start_us,end_us,reason,evidence_json,needs_review,status,analysis_version,created_at)
@@ -481,14 +598,15 @@ pub fn list_suggestions(c: &Connection, project_id: &str) -> AppResult<Vec<Sugge
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-pub fn get_suggestion(c: &Connection, id: &str) -> AppResult<Suggestion> {
-    list_suggestions_by_id(c, id)?.ok_or_else(|| AppError::NotFound("Suggestion not found".into()))
+/// A suggestion of this project (a suggestion id from another project is not found).
+pub fn get_suggestion(c: &Connection, project_id: &str, id: &str) -> AppResult<Suggestion> {
+    list_suggestions_by_id(c, project_id, id)?.ok_or_else(|| AppError::NotFound("Suggestion not found".into()))
 }
 
-fn list_suggestions_by_id(c: &Connection, id: &str) -> AppResult<Option<Suggestion>> {
+fn list_suggestions_by_id(c: &Connection, project_id: &str, id: &str) -> AppResult<Option<Suggestion>> {
     Ok(c.query_row(
-        "SELECT id,asset_id,kind,start_us,end_us,reason,evidence_json,needs_review,status,created_at FROM suggestions WHERE id=?1",
-        params![id],
+        "SELECT id,asset_id,kind,start_us,end_us,reason,evidence_json,needs_review,status,created_at FROM suggestions WHERE id=?1 AND project_id=?2",
+        params![id, project_id],
         |r| {
             let ev: String = r.get(6)?;
             Ok(Suggestion {
@@ -513,6 +631,125 @@ pub fn set_suggestion_status(c: &Connection, id: &str, status: &str) -> AppResul
         "UPDATE suggestions SET status=?2, resolved_at=?3 WHERE id=?1",
         params![id, status, now()],
     )?;
+    Ok(())
+}
+
+// ---------- transcripts & AI ----------
+
+pub fn save_transcript(c: &Connection, project_id: &str, t: &crate::transcribe::Transcript) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO transcripts(asset_id,project_id,engine,model,language,config_key,json,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)
+         ON CONFLICT(asset_id) DO UPDATE SET engine=excluded.engine, model=excluded.model, language=excluded.language,
+           config_key=excluded.config_key, json=excluded.json, updated_at=excluded.updated_at",
+        params![t.asset_id, project_id, t.engine, t.model, t.language, t.config_key, serde_json::to_string(t)?, now()],
+    )?;
+    Ok(())
+}
+
+pub fn get_transcript(c: &Connection, asset_id: &str) -> AppResult<Option<crate::transcribe::Transcript>> {
+    let j: Option<String> = c
+        .query_row("SELECT json FROM transcripts WHERE asset_id=?1", params![asset_id], |r| r.get(0))
+        .optional()?;
+    Ok(match j {
+        Some(j) => Some(serde_json::from_str(&j)?),
+        None => None,
+    })
+}
+
+pub fn list_transcripts(c: &Connection, project_id: &str) -> AppResult<Vec<crate::transcribe::Transcript>> {
+    let mut st =
+        c.prepare("SELECT t.json FROM transcripts t JOIN media_assets a ON a.id=t.asset_id WHERE t.project_id=?1 ORDER BY a.part_order")?;
+    let rows = st.query_map(params![project_id], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for j in rows {
+        out.push(serde_json::from_str(&j?)?);
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_ai_usage(
+    c: &Connection,
+    project_id: Option<&str>,
+    provider: &str,
+    model: &str,
+    purpose: &str,
+    input_tokens: i64,
+    output_tokens: i64,
+    est_cost_usd: Option<f64>,
+    error: Option<&str>,
+) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO ai_usage(id,project_id,provider,model,purpose,input_tokens,output_tokens,est_cost_usd,ok,error,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![uuid::Uuid::new_v4().to_string(), project_id, provider, model, purpose, input_tokens, output_tokens, est_cost_usd, error.is_none() as i64, error, now()],
+    )?;
+    Ok(())
+}
+
+/// (input tokens, output tokens, estimated USD) across all recorded AI calls.
+pub fn ai_usage_totals(c: &Connection) -> AppResult<(i64, i64, f64)> {
+    Ok(c.query_row(
+        "SELECT COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(est_cost_usd),0.0) FROM ai_usage",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?)
+}
+
+pub fn save_ai_content(c: &Connection, project_id: &str, json: &serde_json::Value, provider: &str, model: &str) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO ai_content(project_id,json,provider,model,updated_at) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(project_id) DO UPDATE SET json=excluded.json, provider=excluded.provider, model=excluded.model, updated_at=excluded.updated_at",
+        params![project_id, serde_json::to_string(json)?, provider, model, now()],
+    )?;
+    Ok(())
+}
+
+pub fn get_ai_content(c: &Connection, project_id: &str) -> AppResult<Option<serde_json::Value>> {
+    let j: Option<String> = c
+        .query_row("SELECT json FROM ai_content WHERE project_id=?1", params![project_id], |r| r.get(0))
+        .optional()?;
+    Ok(j.and_then(|j| serde_json::from_str(&j).ok()))
+}
+
+// ---------- protected ranges ----------
+
+pub fn insert_protection(c: &Connection, project_id: &str, p: &crate::policy::Protection) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO protected_ranges(id,project_id,asset_id,start_us,end_us,reason,origin,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![p.id, project_id, p.asset_id, p.start_us, p.end_us, p.reason, p.origin, p.created_at],
+    )?;
+    Ok(())
+}
+
+/// Active (not revoked) protections of a project.
+pub fn list_protections(c: &Connection, project_id: &str) -> AppResult<Vec<crate::policy::Protection>> {
+    let mut st = c.prepare(
+        "SELECT id,asset_id,start_us,end_us,reason,origin,created_at FROM protected_ranges
+         WHERE project_id=?1 AND revoked_at IS NULL ORDER BY asset_id, start_us",
+    )?;
+    let rows = st.query_map(params![project_id], |r| {
+        Ok(crate::policy::Protection {
+            id: r.get(0)?,
+            asset_id: r.get(1)?,
+            start_us: r.get(2)?,
+            end_us: r.get(3)?,
+            reason: r.get(4)?,
+            origin: r.get(5)?,
+            created_at: r.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Revokes (keeps the row for the audit trail).
+pub fn revoke_protection(c: &Connection, project_id: &str, id: &str) -> AppResult<()> {
+    let n = c.execute(
+        "UPDATE protected_ranges SET revoked_at=?3 WHERE project_id=?1 AND id=?2 AND revoked_at IS NULL",
+        params![project_id, id, now()],
+    )?;
+    if n == 0 {
+        return Err(AppError::NotFound("Protected range not found".into()));
+    }
     Ok(())
 }
 
@@ -664,6 +901,156 @@ mod tests {
         put_settings(&c, &s).unwrap();
         assert_eq!(get_settings(&c).unwrap().editing.join_ms, 300);
         assert_eq!(list_presets(&c).unwrap().len(), 3);
+    }
+
+    fn asset(c: &Connection, project: &str, id: &str) {
+        c.execute(
+            "INSERT INTO media_assets(id,project_id,path,display_name,size_bytes,mtime,duration_us,info_json,part_order,order_source,created_at)
+             VALUES(?1,?2,'/nonexistent.mp4','x',1,'t',1000000,'{}',0,'user','t')",
+            params![id, project],
+        )
+        .unwrap();
+    }
+
+    fn sugg(id: &str, kind: &str) -> Suggestion {
+        Suggestion {
+            id: id.into(),
+            asset_id: "a".into(),
+            kind: kind.into(),
+            start_us: 0,
+            end_us: 10,
+            reason: "r".into(),
+            evidence: serde_json::json!({}),
+            needs_review: true,
+            status: "pending".into(),
+            created_at: now(),
+        }
+    }
+
+    #[test]
+    fn all_analysis_suggestion_kinds_can_be_stored() {
+        // Regression: v1 CHECK only allowed trim_start/trim_end, so any part with
+        // a mid-part silent gap failed analysis with a constraint error.
+        let c = open_memory().unwrap();
+        create_project(&c, "p", "L", &Timeline::default()).unwrap();
+        asset(&c, "p", "a");
+        let items = [
+            sugg("s1", "trim_start"),
+            sugg("s2", "trim_end"),
+            sugg("s3", "silent_gap"),
+            sugg("s5", "filler"),
+            sugg("s6", "repeat"),
+            sugg("s7", "retake"),
+            sugg("s8", "ai_cut"),
+        ];
+        replace_suggestions(&c, "p", "a", &items, "v").unwrap();
+        let kinds: Vec<String> = list_suggestions(&c, "p").unwrap().into_iter().map(|s| s.kind).collect();
+        assert_eq!(kinds.len(), 7);
+        assert!(kinds.contains(&"silent_gap".to_string()));
+        // Unknown kinds are still refused.
+        assert!(replace_suggestions(&c, "p", "a", &[sugg("s4", "rm -rf")], "v").is_err());
+        assert!(get_suggestion(&c, "p", "s3").is_ok());
+        assert!(get_suggestion(&c, "other-project", "s3").is_err(), "suggestions are project-scoped");
+    }
+
+    #[test]
+    fn migration_keeps_existing_suggestions() {
+        // A v1 database with data upgrades in place without losing rows.
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.execute_batch("PRAGMA user_version=1").unwrap();
+        create_project(&c, "p", "L", &Timeline::default()).unwrap();
+        asset(&c, "p", "a");
+        replace_suggestions(&c, "p", "a", &[sugg("s1", "trim_start")], "v").unwrap();
+        migrate(&c).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRATIONS.len());
+        assert_eq!(list_suggestions(&c, "p").unwrap().len(), 1);
+        let fk: i64 = c
+            .query_row("PRAGMA foreign_key_check", [], |r| r.get(0))
+            .optional()
+            .unwrap()
+            .map_or(0, |_: i64| 1);
+        assert_eq!(fk, 0);
+    }
+
+    #[test]
+    fn file_database_is_backed_up_before_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(MIGRATIONS[0]).unwrap();
+            c.execute_batch("PRAGMA user_version=1").unwrap();
+            create_project(&c, "p", "Kept", &Timeline::default()).unwrap();
+        }
+        let c = open(&path).unwrap();
+        assert_eq!(list_projects(&c).unwrap()[0].name, "Kept");
+        let bak = path.with_extension(format!("pre-v{}.bak", MIGRATIONS.len()));
+        let b = Connection::open(&bak).unwrap();
+        let v: i64 = b.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 1, "backup holds the pre-upgrade schema");
+        // Fresh databases need no backup.
+        let fresh = dir.path().join("new.db");
+        open(&fresh).unwrap();
+        assert!(!fresh.with_extension(format!("pre-v{}.bak", MIGRATIONS.len())).exists());
+    }
+
+    #[test]
+    fn protections_are_listed_until_revoked() {
+        let c = open_memory().unwrap();
+        create_project(&c, "p", "L", &Timeline::default()).unwrap();
+        asset(&c, "p", "a");
+        let pr = crate::policy::Protection {
+            id: "x".into(),
+            asset_id: "a".into(),
+            start_us: 5,
+            end_us: 9,
+            reason: "silent coding".into(),
+            origin: "user".into(),
+            created_at: now(),
+        };
+        insert_protection(&c, "p", &pr).unwrap();
+        assert_eq!(list_protections(&c, "p").unwrap(), vec![pr.clone()]);
+        let bad = crate::policy::Protection {
+            id: "y".into(),
+            start_us: 9,
+            end_us: 9,
+            ..pr.clone()
+        };
+        assert!(insert_protection(&c, "p", &bad).is_err(), "empty range refused");
+        assert!(revoke_protection(&c, "other", "x").is_err(), "project-scoped");
+        revoke_protection(&c, "p", "x").unwrap();
+        assert!(list_protections(&c, "p").unwrap().is_empty());
+        assert!(revoke_protection(&c, "p", "x").is_err());
+    }
+
+    /// Upgrades a *copy* of a real database: `LCWD_DB_COPY=/path/copy.db cargo test --lib real_db_copy -- --ignored`.
+    /// Never point this at the live database.
+    #[test]
+    #[ignore]
+    fn real_db_copy_upgrades_without_losing_data() {
+        let path = std::path::PathBuf::from(std::env::var("LCWD_DB_COPY").expect("LCWD_DB_COPY"));
+        let count = |c: &Connection, t: &str| -> i64 { c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).unwrap() };
+        let before = {
+            let c = Connection::open(&path).unwrap();
+            ["projects", "revisions", "media_assets", "suggestions", "jobs"].map(|t| count(&c, t))
+        };
+        let c = open(&path).unwrap();
+        let after = ["projects", "revisions", "media_assets", "suggestions", "jobs"].map(|t| count(&c, t));
+        assert_eq!(before, after);
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRATIONS.len());
+        for p in list_projects(&c).unwrap() {
+            head(&c, &p.id).unwrap();
+            list_suggestions(&c, &p.id).unwrap();
+            list_assets(&c, &p.id).unwrap();
+            assert!(list_protections(&c, &p.id).unwrap().is_empty());
+        }
+        let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(ok, "ok");
+        eprintln!("upgraded copy: counts {after:?}, schema v{v}");
     }
 
     #[test]

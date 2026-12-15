@@ -1,4 +1,4 @@
-import { ClipboardCheck, Film, Keyboard, Layers, Sparkles } from "lucide-react";
+import { BookOpen, Bot, ClipboardCheck, Film, Keyboard, Layers, Sparkles, TextQuote } from "lucide-react";
 import { Tip } from "@/components/ui/tooltip";
 import type { ShortcutId } from "@/lib/shortcuts";
 import type { ReactNode } from "react";
@@ -8,12 +8,18 @@ import { MediaPanel } from "@/features/media/MediaPanel";
 import { OverlaysPanel } from "@/features/overlays/OverlaysPanel";
 import { TransitionsPanel } from "@/features/transitions/TransitionsPanel";
 import { ReviewPanel } from "@/features/review/ReviewPanel";
+import { ChaptersPanel } from "@/features/chapters/ChaptersPanel";
+import { TranscriptPanel } from "@/features/transcript/TranscriptPanel";
+import { AiPanel } from "@/features/ai/AiPanel";
 
 const TABS: { id: LeftTab; label: string; hint: string; icon: ReactNode; k?: ShortcutId }[] = [
   { id: "media", label: "Media", hint: "Media bin — recorded parts", icon: <Film />, k: "tabMedia" },
   { id: "overlays", label: "Overlays", hint: "Library — text and image overlays", icon: <Layers />, k: "tabLibrary" },
   { id: "transitions", label: "Effects", hint: "Transitions, fades and animations", icon: <Sparkles />, k: "tabTransitions" },
-  { id: "review", label: "Review", hint: "Trim and pause suggestions", icon: <ClipboardCheck /> },
+  { id: "transcript", label: "Text", hint: "Transcript — search, cut words, correct, captions", icon: <TextQuote /> },
+  { id: "review", label: "Review", hint: "Trim, pause, filler, repeat and retake suggestions", icon: <ClipboardCheck /> },
+  { id: "chapters", label: "Chapters", hint: "Chapters of the edited lecture — rename, copy for YouTube", icon: <BookOpen /> },
+  { id: "ai", label: "AI", hint: "AI assistant — titles, description, quiz, fumble review", icon: <Bot /> },
 ];
 
 export function LeftPanel() {
@@ -44,6 +50,9 @@ export function LeftPanel() {
         {tab === "overlays" && <OverlaysPanel />}
         {tab === "transitions" && <TransitionsPanel />}
         {tab === "review" && <ReviewPanel />}
+        {tab === "chapters" && <ChaptersPanel />}
+        {tab === "transcript" && <TranscriptPanel />}
+        {tab === "ai" && <AiPanel />}
       </div>
     </aside>
   );
