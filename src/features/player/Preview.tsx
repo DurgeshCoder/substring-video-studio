@@ -181,7 +181,7 @@ function ProgramPreview() {
   const empty = !layout || layout.parts.length === 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#07080a]">
+    <div className="flex min-h-0 flex-1 flex-col bg-stage">
       <div ref={containerRef} className="relative grid min-h-0 flex-1 place-items-center overflow-hidden" data-drop="preview"
         onPointerDown={(e) => { if (e.target === e.currentTarget) useEditor.getState().setSelection(null); }}>
         <div ref={frameRef} className="relative overflow-hidden bg-black shadow-[0_0_0_1px_rgba(255,255,255,0.06)]" style={{ width: box.w, height: box.h }}>

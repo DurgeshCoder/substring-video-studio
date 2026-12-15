@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useResolvedTheme } from "@/hooks/useResolvedTheme";
 import { useEditor } from "@/stores/editor";
 import type { Viewport } from "./Timeline";
 import { AUDIO_ROW_H, LABEL_W } from "./geometry";
@@ -15,6 +16,7 @@ export function AudioTrack({ pps, vp }: { pps: number; vp: Viewport }) {
   const left = Math.max(0, vp.left);
   const width = Math.max(1, vp.width - LABEL_W);
 
+  const theme = useResolvedTheme();
   useEffect(() => {
     const c = ref.current;
     if (!c || !layout) return;
@@ -51,7 +53,7 @@ export function AudioTrack({ pps, vp }: { pps: number; vp: Viewport }) {
       }
     });
     // Lecture audio fades as an envelope line.
-    ctx.strokeStyle = "rgba(255,255,255,0.5)";
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--color-muted").trim() || "#9aa3ae";
     ctx.lineWidth = 1;
     const env = (from: number, to: number, up: boolean) => {
       const xa = (from / 1e6) * pps - left, xb = (to / 1e6) * pps - left;
@@ -63,7 +65,7 @@ export function AudioTrack({ pps, vp }: { pps: number; vp: Viewport }) {
     };
     if (layout.fadeIn.audioUs > 0) env(0, layout.fadeIn.audioUs, true);
     if (layout.fadeOut.audioUs > 0) env(layout.totalUs - layout.fadeOut.audioUs, layout.totalUs, false);
-  }, [layout, waveforms, pps, left, width, selection]);
+  }, [layout, waveforms, pps, left, width, selection, theme]);
 
   return <canvas ref={ref} className="pointer-events-none absolute top-px" style={{ left, width, height: AUDIO_ROW_H - 2 }} />;
 }

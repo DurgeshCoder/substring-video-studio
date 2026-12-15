@@ -14,6 +14,7 @@ import { addOverlay, removeOverlay } from "@/features/overlays/commit";
 import { deleteSelection } from "@/features/timeline/actions";
 import { TimeInput } from "./TimeInput";
 import { OverlayInspector } from "./OverlayInspector";
+import { ResizeHandleClass, usePanelWidth } from "@/hooks/usePanelWidth";
 
 function Stat({ k, v }: { k: string; v: React.ReactNode }) {
   return <div className="flex justify-between gap-3 py-0.5 text-[11px]"><span className="text-faint">{k}</span><span className="truncate text-right text-muted tabular-nums">{v}</span></div>;
@@ -163,9 +164,18 @@ function ProjectInspector() {
 export function Inspector() {
   const selection = useEditor((s) => s.selection);
   const overlay = useEditor((s) => (selection?.type === "overlay" ? s.snapshot?.timeline.overlays.find((o) => o.id === selection.id) : undefined));
+  const panel = usePanelWidth("right", 320, 260, 520, "left");
+  const title = selection?.type === "part" ? "Part" : selection?.type === "join" ? "Transition" : selection?.type === "overlay" && overlay ? "Overlay" : "Lecture";
   return (
-    <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-border bg-panel">
-      <div className="flex h-9 items-center border-b border-border px-4 text-[11px] font-semibold uppercase tracking-wider text-muted">Inspector</div>
+    <aside className="relative flex shrink-0 flex-col border-l border-border bg-panel" style={{ width: panel.width }}>
+      <div role="separator" aria-label="Resize properties panel" title="Drag to resize · double-click to reset" onPointerDown={panel.onPointerDown} onDoubleClick={panel.reset} className={ResizeHandleClass("left")}>
+        <div className="mx-auto h-full w-px bg-transparent transition-colors group-hover:bg-accent" />
+      </div>
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-4">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">Properties</span>
+        <span className="text-[11px] text-faint">{title}</span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       {selection?.type === "part" && <PartInspector partId={selection.id} />}
       {selection?.type === "join" && <JoinInspector index={selection.index} />}
       {selection?.type === "overlay" && overlay && (
@@ -183,6 +193,7 @@ export function Inspector() {
         </>
       )}
       {(!selection || (selection.type === "overlay" && !overlay)) && <ProjectInspector />}
+      </div>
     </aside>
   );
 }

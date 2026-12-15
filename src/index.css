@@ -18,6 +18,14 @@
   --color-remove: #f0616d;
   --color-overlay: #4fb3ff;
   --color-transition: #a78bfa;
+  /* Timeline clips, the area around the video, the scrollbar. */
+  --color-clip: #1a2433;
+  --color-clip-head: #22304a;
+  --color-stage: #07080a;
+  --color-scroll: #2b323b;
+  --color-scroll-hover: #3a434e;
+  --color-checker-a: #1a1e23;
+  --color-checker-b: #15181c;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
   --radius-panel: 10px;
@@ -25,22 +33,58 @@
 
 :root {
   color-scheme: dark;
+  /* UI zoom outside the desktop app (browser preview only). */
+  --ui-zoom: 1;
   /* Room for the macOS traffic lights (overlay title bar); Windows keeps its native title bar. */
   --titlebar-inset: 0.75rem;
   font-size: 13px;
 }
-html, body, #root { height: 100%; margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; overflow: hidden; user-select: none; }
+#root { zoom: var(--ui-zoom); height: calc(100% / var(--ui-zoom)); }
+html, body { height: 100%; margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; overflow: hidden; user-select: none; }
 input, textarea, [contenteditable] { user-select: text; }
 .tabular { font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
 .drag-region { -webkit-app-region: drag; }
 .no-drag { -webkit-app-region: no-drag; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #2b323b; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
-::-webkit-scrollbar-thumb:hover { background: #3a434e; background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-scroll); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-scroll-hover); background-clip: padding-box; border: 2px solid transparent; }
 ::-webkit-scrollbar-track { background: transparent; }
 :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .hatch, .hatch-remove { background-image: repeating-linear-gradient(135deg, rgba(240,97,109,.55) 0 4px, rgba(240,97,109,.12) 4px 8px); }
 .hatch-review { background-image: repeating-linear-gradient(135deg, rgba(245,185,66,.6) 0 4px, rgba(245,185,66,.12) 4px 8px); }
-.checker { background-image: conic-gradient(#1a1e23 25%, #15181c 0 50%, #1a1e23 0 75%, #15181c 0); background-size: 16px 16px; }
+.checker { background-image: conic-gradient(var(--color-checker-a) 25%, var(--color-checker-b) 0 50%, var(--color-checker-a) 0 75%, var(--color-checker-b) 0); background-size: 16px 16px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 html.mac { --titlebar-inset: 5rem; }
+
+/* Light theme: same tokens, light values (Settings → Appearance, or ⇧⌘L). */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #eef0f3;
+  --color-panel: #ffffff;
+  --color-panel-2: #f7f8fa;
+  --color-raised: #f2f4f7;
+  --color-hover: #e7eaef;
+  --color-border: #e0e3e8;
+  --color-border-strong: #cbd1d9;
+  --color-fg: #14181d;
+  --color-muted: #535c68;
+  --color-faint: #848c98;
+  --color-accent: #3567f0;
+  --color-accent-strong: #2753d6;
+  --color-keep: #0f9a5f;
+  --color-review: #b97c06;
+  --color-remove: #d23a48;
+  --color-overlay: #1580d0;
+  --color-transition: #7451e8;
+  --color-clip: #dde7f6;
+  --color-clip-head: #c9d9f2;
+  --color-stage: #dfe3e9;
+  --color-scroll: #c9ced6;
+  --color-scroll-hover: #aab1bb;
+  --color-checker-a: #e9ecf0;
+  --color-checker-b: #f5f6f8;
+}
+:root[data-theme="light"] .hatch, :root[data-theme="light"] .hatch-remove { background-image: repeating-linear-gradient(135deg, rgba(210,58,72,.5) 0 4px, rgba(210,58,72,.1) 4px 8px); }
+:root[data-theme="light"] .hatch-review { background-image: repeating-linear-gradient(135deg, rgba(185,124,6,.55) 0 4px, rgba(185,124,6,.1) 4px 8px); }
+/* Theme switch fades instead of flashing. */
+html.theme-switching * { transition: background-color .15s ease, border-color .15s ease, color .15s ease !important; }

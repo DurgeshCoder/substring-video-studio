@@ -11,10 +11,12 @@ import { Editor } from "@/features/editor/Editor";
 import { SettingsScreen } from "@/features/settings/SettingsScreen";
 import { JobsDrawer } from "@/features/jobs/JobsDrawer";
 import { DragGhost } from "@/features/overlays/DragGhost";
+import { useResolvedTheme } from "@/hooks/useResolvedTheme";
 
 export default function App() {
   const route = useApp((s) => s.route);
   const projectId = useApp((s) => s.projectId);
+  const theme = useResolvedTheme();
   useBackendEvents();
   useShortcuts();
 
@@ -47,7 +49,7 @@ export default function App() {
       <JobsDrawer />
       <DragGhost />
       <ShortcutsDialog />
-      <Toaster theme="dark" position="bottom-right" richColors closeButton toastOptions={{ className: "!bg-raised !border-border-strong" }} />
+      <Toaster theme={theme} position="bottom-right" richColors closeButton toastOptions={{ className: "!bg-raised !border-border-strong" }} />
     </TooltipProvider>
   );
 }

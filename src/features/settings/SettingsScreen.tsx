@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { Monitor, Moon, Palette, Sun } from "lucide-react";
 import { ArrowLeft, AudioLines, Bot, CheckCircle2, Cpu, Film, FolderOpen, HardDrive, Lock, RefreshCw, Scissors, Share, Timer, Keyboard, SlidersHorizontal, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Field, Input, NumberInput, Row, Segmented, Select, Switch } from "@/components/ui/controls";
+import { Field, Input, NumberInput, Row, Segmented, Select, Slider, Switch } from "@/components/ui/controls";
 import { Tip } from "@/components/ui/tooltip";
 import { api } from "@/ipc/api";
 import type { ExportPreset, GapAction, Settings } from "@/ipc/types";
@@ -12,11 +13,13 @@ import { bytes, cn, errorMessage } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { JOIN_OPTIONS } from "@/features/transitions/TransitionsPanel";
 import { ShortcutList } from "@/features/help/ShortcutsDialog";
-import { isMac } from "@/lib/shortcuts";
+import { isMac, kbd } from "@/lib/shortcuts";
+import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP, asTheme, type ThemePref } from "@/lib/appearance";
 import { AiSettings, TranscriptionSettings } from "./SpeechAiSettings";
 
-type Section = "editing" | "trim" | "pauses" | "transcription" | "ai" | "export" | "shortcuts" | "tools" | "storage" | "later";
+type Section = "appearance" | "editing" | "trim" | "pauses" | "transcription" | "ai" | "export" | "shortcuts" | "tools" | "storage" | "later";
 const SECTIONS: { id: Section; label: string; icon: ReactNode }[] = [
+  { id: "appearance", label: "Appearance", icon: <Palette /> },
   { id: "editing", label: "Editing defaults", icon: <Film /> },
   { id: "trim", label: "Edge trim detection", icon: <Scissors /> },
   { id: "pauses", label: "Silent pauses", icon: <Timer /> },
@@ -44,10 +47,11 @@ export function SettingsScreen() {
   const tools = useApp((s) => s.tools);
   const back = useApp((s) => s.back);
   const [s, setS] = useState<Settings | null>(saved);
-  const [section, setSection] = useState<Section>("editing");
+  const [section, setSection] = useState<Section>("appearance");
   const [paths, setPaths] = useState<{ dataDir: string; cacheDir: string } | null>(null);
   const [presets, setPresets] = useState<ExportPreset[]>([]);
-  useEffect(() => setS(saved), [saved]);
+  // Appearance applies (and saves) at once; keep other unsaved edits when it changes.
+  useEffect(() => setS((prev) => (prev && saved ? { ...prev, general: saved.general } : saved)), [saved]);
   useEffect(() => {
     void api.appPaths().then(setPaths);
     void api.listExportPresets().then(setPresets);
@@ -87,6 +91,7 @@ export function SettingsScreen() {
         </nav>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-2xl space-y-5 p-8">
+            {section === "appearance" && <AppearanceCard />}
             {section === "editing" && (
               <Card title="Editing defaults" hint="Used for new lectures. Existing lectures keep their own values.">
                 <div className="grid grid-cols-2 gap-4">
@@ -217,7 +222,7 @@ export function SettingsScreen() {
             )}
             {section === "later" && (
               <Card title="Coming in later builds" hint="Shown so you know what is planned. None of these run in Build 1.">
-                {["Qualified Auto mode (hands-off trims after measured qualification)", "Auto cut of silent pauses without review (needs qualification)", "Auto-apply speech edits without review (needs qualification)", "Burned-in captions (this FFmpeg build has no subtitle renderer)", "Intro / outro templates", "Light theme"].map((n) => (
+                {["Qualified Auto mode (hands-off trims after measured qualification)", "Auto cut of silent pauses without review (needs qualification)", "Auto-apply speech edits without review (needs qualification)", "Burned-in captions (this FFmpeg build has no subtitle renderer)", "Intro / outro templates"].map((n) => (
                   <Tip key={n} content="Available in a later build">
                     <div className="flex cursor-not-allowed items-center justify-between rounded-md border border-border px-3 py-2 text-xs text-faint opacity-70">
                       <span>{n}</span><Switch checked={false} onChange={() => {}} disabled />
@@ -230,5 +235,43 @@ export function SettingsScreen() {
         </main>
       </div>
     </div>
+  );
+}
+
+function AppearanceCard() {
+  const settings = useApp((st) => st.settings);
+  const setTheme = useApp((st) => st.setTheme);
+  const setUiZoom = useApp((st) => st.setUiZoom);
+  const zoom = settings?.general.uiScale || 1;
+  const [drag, setDrag] = useState<number | null>(null);
+  if (!settings) return null;
+  const theme = asTheme(settings.general.theme);
+  const THEMES: { id: ThemePref; label: string; icon: ReactNode }[] = [
+    { id: "dark", label: "Dark", icon: <Moon /> },
+    { id: "light", label: "Light", icon: <Sun /> },
+    { id: "system", label: "Same as system", icon: <Monitor /> },
+  ];
+  return (
+    <Card title="Appearance" hint="Applied at once and remembered.">
+      <Field label="Theme">
+        <div className="grid grid-cols-3 gap-2">
+          {THEMES.map((t) => (
+            <button key={t.id} onClick={() => setTheme(t.id)}
+              className={cn("flex flex-col items-center gap-2 rounded-lg border p-3 text-[12px] transition-colors [&_svg]:size-5",
+                theme === t.id ? "border-accent bg-accent/10 text-fg" : "border-border text-muted hover:border-border-strong hover:text-fg")}>
+              {t.icon}{t.label}
+            </button>
+          ))}
+        </div>
+      </Field>
+      <Field label={`Interface size · ${drag ?? Math.round(zoom * 100)}%`} hint={`Bigger or smaller text and buttons. Shortcuts: ${kbd("uiZoomIn")} bigger, ${kbd("uiZoomOut")} smaller, ${kbd("uiZoomReset")} actual size.`}>
+        <div className="flex items-center gap-3">
+          <Button size="sm" variant="secondary" onClick={() => setUiZoom(zoom - UI_ZOOM_STEP)} disabled={zoom <= UI_ZOOM_MIN}>A−</Button>
+          <Slider value={drag ?? Math.round(zoom * 100)} min={UI_ZOOM_MIN * 100} max={UI_ZOOM_MAX * 100} step={10} onChange={setDrag} onCommit={(v) => { setDrag(null); setUiZoom(v / 100); }} />
+          <Button size="sm" variant="secondary" onClick={() => setUiZoom(zoom + UI_ZOOM_STEP)} disabled={zoom >= UI_ZOOM_MAX}>A+</Button>
+          <Button size="sm" variant="ghost" onClick={() => setUiZoom(1)} disabled={zoom === 1}>Reset</Button>
+        </div>
+      </Field>
+    </Card>
   );
 }

@@ -3,6 +3,7 @@
  * edit or a view change; shortcuts for features that do not exist yet are not
  * registered (no fake behaviour).
  */
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { toast } from "sonner";
 import type { ShortcutId } from "@/lib/shortcuts";
 import { TEXT_TEMPLATES, textOverlayFromTemplate } from "@/lib/templates";
@@ -13,6 +14,7 @@ import { addOverlay, freeTrack, removeOverlay } from "@/features/overlays/commit
 import { deleteSelection, splitAtPlayhead } from "@/features/timeline/actions";
 import { jumpBoundary } from "@/features/player/Transport";
 import { pickAndImport } from "@/features/media/MediaPanel";
+import { UI_ZOOM_STEP, asTheme, resolvedTheme } from "@/lib/appearance";
 
 const ed = () => useEditor.getState();
 
@@ -79,7 +81,6 @@ async function addAnnotation() {
 
 async function toggleFullScreen() {
   try {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
     const w = getCurrentWindow();
     await w.setFullscreen(!(await w.isFullscreen()));
   } catch {
@@ -179,6 +180,14 @@ export function runCommand(id: ShortcutId): boolean {
     case "settings": app.go("settings"); return true;
     case "fullScreen": void toggleFullScreen(); return true;
     case "shortcuts": s.setShortcutsOpen(!s.shortcutsOpen); return true;
+    case "uiZoomIn": app.setUiZoom((app.settings?.general.uiScale ?? 1) + UI_ZOOM_STEP); return true;
+    case "uiZoomOut": app.setUiZoom((app.settings?.general.uiScale ?? 1) - UI_ZOOM_STEP); return true;
+    case "uiZoomReset": app.setUiZoom(1); return true;
+    case "toggleTheme": {
+      const next = resolvedTheme(asTheme(app.settings?.general.theme)) === "dark" ? "light" : "dark";
+      app.setTheme(next);
+      return true;
+    }
     default: return false;
   }
 }

@@ -2,6 +2,9 @@ import { useEffect } from "react";
 import { shortcutFor } from "@/lib/shortcuts";
 import { runCommand, step, stepFrames } from "@/features/editor/commands";
 import { useApp } from "@/stores/app";
+import type { ShortcutId } from "@/lib/shortcuts";
+
+const GLOBAL = new Set<ShortcutId>(["uiZoomIn", "uiZoomOut", "uiZoomReset", "toggleTheme"]);
 
 function typing(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
@@ -16,6 +19,13 @@ export function useShortcuts() {
   useEffect(() => {
     let kHeld = false;
     const onKey = (e: KeyboardEvent) => {
+      // Interface zoom and theme work everywhere, also while typing or in a dialog.
+      const global = shortcutFor(e);
+      if (global && GLOBAL.has(global)) {
+        e.preventDefault();
+        runCommand(global);
+        return;
+      }
       if (typing(e) || e.isComposing) return;
       const dialogOpen = !!document.querySelector("[role=dialog]");
       const route = useApp.getState().route;
@@ -38,7 +48,8 @@ export function useShortcuts() {
       if (e.code === "KeyK") kHeld = false;
     };
     const onBlur = () => { kHeld = false; };
-    // Stop the webview's own ⌘= / ⌘- page zoom from scaling the editor UI.
+    // ⌘= / ⌘- / ⌘0 zoom the interface through our own command (saved in
+    // Settings); the webview's built-in page zoom is kept out of the way.
     const onZoomKeys = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.code === "Equal" || e.code === "Minus" || e.code === "Digit0")) e.preventDefault();
     };

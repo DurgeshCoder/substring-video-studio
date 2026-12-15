@@ -116,11 +116,11 @@ export function MediaPanel() {
                 <div className="flex gap-2.5 p-2">
                   <div className="relative h-[54px] w-[96px] shrink-0 overflow-hidden rounded bg-bg">
                     {a.filmstrip ? <FilmTile fs={a.filmstrip} index={Math.min(2, a.filmstrip.count - 1)} height={54} /> : <div className="grid size-full place-items-center"><FileVideo className="size-5 text-faint" /></div>}
-                    <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[10px] font-semibold">{i + 1}</span>
+                    <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[10px] font-semibold text-white">{i + 1}</span>
                     <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[9px] font-medium uppercase text-white/80">{formatOf(a)}</span>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12px] font-medium" title={a.path}>{a.displayName}</div>
+                    <div className="line-clamp-2 break-words text-[12px] font-medium leading-snug" title={a.path}>{a.displayName}</div>
                     <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted tabular-nums">
                       <span>{duration(a.durationUs)}</span>
                       <span className="text-faint">·</span>

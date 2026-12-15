@@ -203,8 +203,11 @@ pub struct Settings {
 impl Settings {
     pub fn validate(&self) -> AppResult<()> {
         let e = |m: &str| Err(AppError::Invalid(m.into()));
-        if !(0.8..=1.4).contains(&self.general.ui_scale) {
-            return e("UI scale must be 80–140%");
+        if !(0.7..=1.5).contains(&self.general.ui_scale) {
+            return e("Interface zoom must be 70–150%");
+        }
+        if !["dark", "light", "system"].contains(&self.general.theme.as_str()) {
+            return e("Theme must be dark, light or system");
         }
         if self.editing.fade_in_ms > 5000 || self.editing.fade_out_ms > 5000 {
             return e("Fades must be 0–5 s");

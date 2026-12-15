@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased (2026-12-14)
+## Unreleased (2026-12-15)
+### Added — interface
+- Light theme, dark theme and "same as system" (Settings → Appearance, sun/moon button in the top bar and home screen, ⌘⇧L / Ctrl+Shift+L).
+- Interface zoom 70–150 %: ⌘+ / ⌘− / ⌘0 (Ctrl on Windows), View menu or Settings → Appearance. Remembered between sessions.
+- Menu bar in the editor (File, Edit, Review, View, Help) listing every editing operation with its shortcut.
+- Side panels can be resized by dragging their edge (double-click resets); widths are remembered.
+- Cleaner top bar: one "N to review" button, undo shows what it will undo, panel toggles grouped. Part names in Media wrap instead of being cut off.
+
 ### Fixed
 - Timestamps no longer use part file names: once topic chapters are approved they are the only chapters (part names and recording markers are not used); the first topic is moved to 0:00. The publish kit leaves timestamps out until topic chapters are approved.
 - AI requests sent the Content-Type header twice, so OpenAI rejected every call with "you must provide a model parameter". Now sent once; regression test covers all four providers.

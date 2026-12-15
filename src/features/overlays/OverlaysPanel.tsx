@@ -18,7 +18,7 @@ function TemplateCard({ t }: { t: TextTemplate }) {
       onClick={() => void createFromPayload({ kind: "textTemplate", templateId: t.id, label: t.name }, useEditor.getState().playheadUs)}
       className="group flex flex-col overflow-hidden rounded-md border border-border bg-raised/40 text-left transition-colors hover:border-overlay/70"
       title="Click to add at the playhead, or drag onto the preview / timeline">
-      <div className="relative aspect-video w-full bg-gradient-to-br from-[#1b2230] to-[#10141b]">
+      <div className="relative aspect-video w-full bg-gradient-to-br from-raised to-panel-2">
       <div className="pointer-events-none absolute" style={{ left: `${t.box.x * 100}%`, top: `${t.box.y * 100}%`, width: `${t.box.w * 100}%`, height: `${t.box.h * 100}%` }}>
         <div className="flex size-full items-center overflow-hidden whitespace-nowrap"
           style={{

@@ -28,6 +28,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
+            // Debug builds only: a separate data folder for UI checks, so the
+            // creator's real projects are never touched.
+            #[cfg(debug_assertions)]
+            let data_dir = std::env::var_os("LCWD_DATA_DIR").map(std::path::PathBuf::from).unwrap_or(data_dir);
             std::fs::create_dir_all(&data_dir)?;
             let st = state::AppState::new(data_dir).map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?;
             let _ = app.asset_protocol_scope().allow_directory(st.cache_dir.join("thumbs"), true);

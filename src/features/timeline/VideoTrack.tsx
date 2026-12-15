@@ -155,7 +155,7 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
         const trimmedIn = inUs > 20_000, trimmedOut = asset ? asset.durationUs - outUs > 20_000 : false;
         return (
           <div key={p.partId}
-            className={cn("group absolute bottom-1 top-1 overflow-hidden rounded-md border bg-[#1a2433]", selected ? "border-accent ring-1 ring-accent/60" : "border-[#2c3a52] hover:border-[#3f5272]", asset?.missing && "border-remove")}
+            className={cn("group absolute bottom-1 top-1 overflow-hidden rounded-md border bg-clip", selected ? "border-accent ring-1 ring-accent/60" : "border-border-strong hover:border-accent/60", asset?.missing && "border-remove")}
             style={{ left, width, zIndex: selected ? 3 : 1 }}
             onPointerDown={(e) => {
               const st = useEditor.getState();
@@ -166,7 +166,7 @@ export function VideoTrack({ pps, vp }: { pps: number; vp: Viewport }) {
               }
               st.setSelection({ type: "part", id: p.partId });
             }}>
-            <div className="absolute inset-x-0 top-0 z-[3] flex h-[18px] items-center gap-1.5 bg-[#22304a] px-1.5 text-[10px]">
+            <div className="absolute inset-x-0 top-0 z-[3] flex h-[18px] items-center gap-1.5 bg-clip-head px-1.5 text-[10px]">
               <span className="font-semibold text-accent">{i + 1}</span>
               <span className="truncate text-fg/90">{asset?.displayName ?? "Missing"}</span>
               {speed !== 1 && <span className="shrink-0 rounded bg-amber-400/90 px-1 font-semibold text-black" title={`Plays ${speed}× faster (silent gap)`}>{speed}×</span>}

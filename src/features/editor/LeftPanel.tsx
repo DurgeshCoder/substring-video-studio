@@ -11,6 +11,7 @@ import { ReviewPanel } from "@/features/review/ReviewPanel";
 import { ChaptersPanel } from "@/features/chapters/ChaptersPanel";
 import { TranscriptPanel } from "@/features/transcript/TranscriptPanel";
 import { AiPanel } from "@/features/ai/AiPanel";
+import { ResizeHandleClass, usePanelWidth } from "@/hooks/usePanelWidth";
 
 const TABS: { id: LeftTab; label: string; hint: string; icon: ReactNode; k?: ShortcutId }[] = [
   { id: "media", label: "Media", hint: "Media bin — recorded parts", icon: <Film />, k: "tabMedia" },
@@ -26,9 +27,13 @@ export function LeftPanel() {
   const tab = useEditor((s) => s.leftTab);
   const setTab = useEditor((s) => s.setLeftTab);
   const pending = useEditor((s) => s.suggestions.filter((x) => x.status === "pending").length);
+  const panel = usePanelWidth("left", 360, 280, 560, "right");
   return (
-    <aside className="flex w-[300px] shrink-0 border-r border-border bg-panel">
-      <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1 border-r border-border py-2">
+    <aside className="relative flex shrink-0 border-r border-border bg-panel" style={{ width: panel.width }}>
+      <div role="separator" aria-label="Resize tools panel" title="Drag to resize · double-click to reset" onPointerDown={panel.onPointerDown} onDoubleClick={panel.reset} className={ResizeHandleClass("right")}>
+        <div className="mx-auto h-full w-px bg-transparent transition-colors group-hover:bg-accent" />
+      </div>
+      <nav className="flex w-[60px] shrink-0 flex-col items-center gap-0.5 border-r border-border bg-panel-2 py-2">
         {TABS.map((t) => (
           <Tip key={t.id} content={t.hint} k={t.k} side="right">
             <button onClick={() => setTab(t.id)}

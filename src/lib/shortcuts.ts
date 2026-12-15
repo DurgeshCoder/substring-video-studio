@@ -5,7 +5,7 @@
  * One source of truth for the key handler, tooltips, the shortcuts sheet and Settings.
  */
 
-export type ShortcutGroup = "Playback & navigation" | "Timeline editing" | "Timeline view" | "Panels & tabs" | "Project";
+export type ShortcutGroup = "Playback & navigation" | "Timeline editing" | "Timeline view" | "Panels & tabs" | "Appearance" | "Project";
 
 export type ShortcutId =
   | "playPause" | "returnPlayhead" | "stop" | "stepBack" | "stepForward" | "stepBackSec" | "stepForwardSec"
@@ -15,6 +15,7 @@ export type ShortcutId =
   | "deselect" | "addTransition" | "addAnnotation" | "snapping" | "selectTool" | "bladeTool"
   | "zoomIn" | "zoomOut" | "zoomFit" | "zoomMax" | "zoomSelection"
   | "toolsPanel" | "propertiesPanel" | "timelinePanel" | "tabMedia" | "tabLibrary" | "tabAnnotations" | "tabTransitions" | "tabAnimations"
+  | "uiZoomIn" | "uiZoomOut" | "uiZoomReset" | "toggleTheme"
   | "importMedia" | "newProject" | "home" | "save" | "export" | "settings" | "fullScreen" | "shortcuts";
 
 export interface Shortcut {
@@ -81,6 +82,11 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "tabTransitions", label: "Open transitions", group: "Panels & tabs", keys: ["T"] },
   { id: "tabAnimations", label: "Open animations (transitions panel)", group: "Panels & tabs", keys: ["A"] },
 
+  { id: "uiZoomIn", label: "Zoom interface in (bigger text and buttons)", group: "Appearance", keys: ["Mod+=", "Mod+NumpadAdd"], extra: true },
+  { id: "uiZoomOut", label: "Zoom interface out", group: "Appearance", keys: ["Mod+-", "Mod+NumpadSubtract"], extra: true },
+  { id: "uiZoomReset", label: "Actual size (100%)", group: "Appearance", keys: ["Mod+0"], extra: true },
+  { id: "toggleTheme", label: "Switch dark / light theme", group: "Appearance", keys: ["Mod+Shift+L"], extra: true },
+
   { id: "importMedia", label: "Import media", group: "Project", keys: ["Mod+I"] },
   { id: "newProject", label: "New project", group: "Project", keys: ["Mod+N"] },
   { id: "home", label: "Home (all lectures)", group: "Project", keys: ["Mod+."] },
@@ -99,7 +105,7 @@ export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(
 const CODE: Record<string, string> = {
   Space: "Space", Enter: "Enter", Escape: "Escape", Backspace: "Backspace", Delete: "Delete", Home: "Home", End: "End",
   ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown",
-  ",": "Comma", ".": "Period", ";": "Semicolon", "=": "Equal", "-": "Minus", "/": "Slash",
+  ",": "Comma", ".": "Period", ";": "Semicolon", "=": "Equal", "-": "Minus", "/": "Slash", NumpadAdd: "NumpadAdd", NumpadSubtract: "NumpadSubtract",
 };
 const codeOf = (k: string) => CODE[k] ?? (/^[A-Z]$/.test(k) ? `Key${k}` : /^\d$/.test(k) ? `Digit${k}` : k);
 
@@ -131,7 +137,7 @@ export function shortcutFor(e: KeyboardEvent): ShortcutId | null {
 const GLYPH: Record<string, string> = {
   Mod: isMac ? "⌘" : "Ctrl+", Ctrl: isMac ? "⌃" : "Ctrl+", Alt: isMac ? "⌥" : "Alt+", Shift: isMac ? "⇧" : "Shift+",
   Enter: "↩", Backspace: "⌫", Delete: "⌦", Escape: "Esc", Space: "Space", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓",
-  Home: "Home", End: "End",
+  Home: "Home", End: "End", "=": "+", NumpadAdd: "+", NumpadSubtract: "−",
 };
 const ORDER = ["Ctrl", "Alt", "Shift", "Mod"]; // Apple order: ⌃ ⌥ ⇧ ⌘
 
