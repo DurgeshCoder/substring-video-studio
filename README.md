@@ -1,4 +1,4 @@
-# Substring Video Studio
+# AI Video Studio
 **Record. Automate. Publish.**
 
 Local-first AI video editor for educators, optimized for long programming lectures. Intended to remove confirmed dead air and retakes while retaining speech, silent coding and useful demonstrations; add text/images and export high-quality video. Build 1 is implemented and tested locally (see PROJECT_PLAN.md); current status per requirement is in FEATURE_STATUS.md.
@@ -23,7 +23,7 @@ Prerequisites (macOS Apple Silicon is the first target): Node 24+, Rust stable, 
 ```
 npm install
 npm run tauri dev          # run the desktop app in development
-npm run tauri build        # build Substring Video Studio.app (+ dmg)
+npm run tauri build        # build AI Video Studio.app (+ dmg)
 ```
 
 Checks: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`, `cargo test --manifest-path src-tauri/Cargo.toml`.

@@ -52,6 +52,8 @@ export const clampZoom = (z: number) => Math.round(Math.min(UI_ZOOM_MAX, Math.ma
 export async function applyZoom(z: number) {
   const zoom = clampZoom(z);
   localStorage.setItem(KEY_ZOOM, String(zoom));
+  // The macOS window buttons do not scale with the page: keep their space constant.
+  document.documentElement.style.setProperty("--app-zoom", String(zoom));
   if (isTauri() && !new URLSearchParams(location.search).has("preview")) {
     await getCurrentWebview().setZoom(zoom);
   } else {

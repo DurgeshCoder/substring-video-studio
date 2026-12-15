@@ -1,4 +1,4 @@
-# Substring Video Studio — System Architecture
+# AI Video Studio — System Architecture
 Version 2.0 | **FINAL for Build 1** | Companion to PRD v2.0 and UI_DESIGN.md v1.0 | Implementation contract
 
 ## 1. Authority and boundaries

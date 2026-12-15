@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased (2026-12-15)
+### Changed
+- Renamed to **AI Video Studio** with the new logo: app icon (macOS, Windows), window title, home screen and browser tab. Bundle identifier `com.lcwd.studio` is unchanged, so existing projects, settings and saved AI keys stay where they are.
+
 ### Added — interface
 - Light theme, dark theme and "same as system" (Settings → Appearance, sun/moon button in the top bar and home screen, ⌘⇧L / Ctrl+Shift+L).
 - Interface zoom 70–150 %: ⌘+ / ⌘− / ⌘0 (Ctrl on Windows), View menu or Settings → Appearance. Remembered between sessions.

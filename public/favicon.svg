@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -12 610 610" width="1024" height="1024"><defs><linearGradient id="top" x2="100%" y2="100%"><stop stop-color="#1005c6"/><stop offset="1" stop-color="#7908ed"/></linearGradient><linearGradient id="bottom" x2="100%" y2="0%"><stop stop-color="#9612ff"/><stop offset="1" stop-color="#10056e"/></linearGradient><linearGradient id="fold" x2="100%" y2="100%"><stop stop-color="#00aca7"/><stop offset="1" stop-color="#00ffe4"/></linearGradient><linearGradient id="back" x2="100%" y2="100%"><stop stop-color="#221182"/><stop offset="1" stop-color="#5521ed"/></linearGradient></defs><g transform="translate(20 20)" fill-rule="evenodd">
+<path fill="url(#fold)" d="M0 120V164Q0 200 28 225L123 308V130Z"/>
+<path fill="url(#back)" d="M123 308L25 389Q0 409 6 454L124 417Z"/>
+<path fill="url(#bottom)" d="M6 447Q7 418 36 403L303 274L430 310Q424 347 391 368L116 520C62 550 0 513 6 447Z M190 430l31-18v32l-31 18Z M256 393l31-18v32l-31 18Z M322 356l31-18v32l-31 18Z"/>
+<path fill="url(#fold)" d="M310 275L404 328Q427 341 395 365Q473 318 426 209Z"/>
+<path fill="url(#top)" d="M0 171V80C0 17 61 -20 117 11L398 168C480 214 426 330 337 292L50 151Q14 133 0 171Z M85 58l32 17v32L85 90Z M152 93l32 17v32l-32-17Z M219 128l32 17v32l-32-17Z M316 162Q321 187 343 190Q321 195 316 218Q312 195 289 190Q312 186 316 162Z"/></g></svg>

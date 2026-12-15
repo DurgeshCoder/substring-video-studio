@@ -94,5 +94,5 @@ pub fn run() {
             commands_ai::apply_ai_chapter_titles,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Substring Video Studio");
+        .expect("error while running AI Video Studio");
 }

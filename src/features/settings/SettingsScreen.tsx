@@ -193,7 +193,7 @@ export function SettingsScreen() {
               </Card>
             )}
             {section === "tools" && (
-              <Card title="FFmpeg" hint={`Substring Video Studio uses your installed FFmpeg. Leave the paths empty to detect automatically (${isMac ? "Homebrew, /usr/local, PATH" : "PATH, winget, Scoop, Chocolatey, C:\\ffmpeg"}).`}>
+              <Card title="FFmpeg" hint={`AI Video Studio uses your installed FFmpeg. Leave the paths empty to detect automatically (${isMac ? "Homebrew, /usr/local, PATH" : "PATH, winget, Scoop, Chocolatey, C:\\ffmpeg"}).`}>
                 <div className={cn("flex items-start gap-2 rounded-md border p-3 text-xs", tools?.ok ? "border-keep/40 bg-keep/10" : "border-remove/40 bg-remove/10")}>
                   {tools?.ok ? <CheckCircle2 className="size-4 text-keep" /> : <XCircle className="size-4 text-remove" />}
                   <div className="flex-1 space-y-0.5">

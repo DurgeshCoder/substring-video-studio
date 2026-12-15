@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Clapperboard, Film, FolderOpen, MoreHorizontal, Pencil, Plus, Settings, Trash2, Wrench } from "lucide-react";
+import logoMark from "@/assets/logo-mark.svg";
+import { Film, FolderOpen, MoreHorizontal, Pencil, Plus, Settings, Trash2, Wrench } from "lucide-react";
 import * as DM from "@radix-ui/react-dropdown-menu";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,7 @@ export function Home() {
     <div className="flex h-full flex-col">
       <header data-tauri-drag-region className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-panel pl-[var(--titlebar-inset)] pr-3">
         <div data-tauri-drag-region className="flex items-center gap-2 text-[13px] font-semibold">
-          <Clapperboard className="size-4 text-accent" /> Substring Video Studio
+          <img src={logoMark} alt="" className="size-6" draggable={false} /> AI Video Studio
         </div>
         <div className="flex items-center gap-1">
           <ThemeToggle />
@@ -57,7 +58,7 @@ export function Home() {
           <div className="mb-8 flex items-end justify-between">
             <div>
               <h1 className="text-2xl font-semibold tracking-tight">Your lectures</h1>
-              <p className="mt-1 text-sm text-muted">Import the recorded parts. Substring Video Studio trims the silent start and end of each part, joins them in order with light fades, and exports.</p>
+              <p className="mt-1 text-sm text-muted">Import the recorded parts. AI Video Studio trims the silent start and end of each part, joins them in order with light fades, and exports.</p>
             </div>
             <Button variant="primary" size="lg" onClick={() => setCreating(true)} disabled={tools !== null && !tools.ok}><Plus /> New lecture</Button>
           </div>
@@ -90,7 +91,7 @@ export function Home() {
                       ) : (
                         <div className="grid size-full place-items-center"><Film className="size-8 text-faint" /></div>
                       )}
-                      <span className="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-[11px] tabular-nums">{duration(p.sourceDurationUs)}</span>
+                      <span className="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-[11px] tabular-nums text-white">{duration(p.sourceDurationUs)}</span>
                     </div>
                   </button>
                   <div className="flex items-center justify-between gap-2 px-3 py-2.5">

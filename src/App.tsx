@@ -1,3 +1,4 @@
+import logoMark from "@/assets/logo-mark.svg";
 import { useEffect } from "react";
 import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -32,7 +33,8 @@ export default function App() {
     return (
       <div className="grid h-full place-items-center text-center text-sm text-muted">
         <div>
-          <div className="mb-2 text-lg font-semibold text-fg">Substring Video Studio</div>
+          <img src={logoMark} alt="" className="mx-auto mb-3 size-16" />
+          <div className="mb-2 text-lg font-semibold text-fg">AI Video Studio</div>
           This interface runs inside the desktop app. Start it with <code className="rounded bg-raised px-1.5 py-0.5">npm run tauri dev</code>.
         </div>
       </div>

@@ -1155,7 +1155,7 @@ pub fn start_export(app: &AppHandle, state: &AppState, project_id: &str, es: com
                     })
                     .collect();
                 let report = serde_json::json!({
-                    "app": "Substring Video Studio", "build": env!("CARGO_PKG_VERSION"),
+                    "app": "AI Video Studio", "build": env!("CARGO_PKG_VERSION"),
                     "exportedAt": db::now(), "output": dest.display().to_string(),
                     "projectRevision": snap.seq,
                     "sourceDurationUs": snap.timeline.parts.iter().map(|p| p.asset_duration_us).sum::<i64>(),

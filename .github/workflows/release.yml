@@ -1,4 +1,4 @@
-# Builds Substring Video Studio for macOS (universal: Apple Silicon + Intel) and
+# Builds AI Video Studio for macOS (universal: Apple Silicon + Intel) and
 # Windows, and attaches the installers to a DRAFT GitHub Release (publish it by hand).
 # Run it from the Actions tab ("Run workflow") or by pushing a tag like v0.1.0.
 # Based on https://v2.tauri.app/distribute/pipelines/github/
@@ -54,7 +54,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
-          releaseName: Substring Video Studio v__VERSION__
+          releaseName: AI Video Studio v__VERSION__
           releaseBody: |
             Unsigned test build. FFmpeg must be installed separately:
             - macOS: `brew install ffmpeg` (first launch: right-click the app → Open)

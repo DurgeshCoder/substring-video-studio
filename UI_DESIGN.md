@@ -1,4 +1,4 @@
-# Substring Video Studio — UI Design Specification
+# AI Video Studio — UI Design Specification
 Version 1.0 | Final for Build 1 | Companion to PRD v2.0 and ARCHITECTURE v2.0
 
 ## 1. Design goals
@@ -30,7 +30,7 @@ Version 1.0 | Final for Build 1 | Companion to PRD v2.0 and ARCHITECTURE v2.0
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
-│ ◧ Substring Video Studio   Lecture 12 – Bean Scopes ▾   ↶ ↷   Safe Review ●   ⚙   [ Export ]│  Top bar
+│ ◧ AI Video Studio   Lecture 12 – Bean Scopes ▾   ↶ ↷   Safe Review ●   ⚙   [ Export ]│  Top bar
 ├───────────────┬──────────────────────────────────────────────┬───────────────────┤
 │ [Media]       │                                              │ INSPECTOR         │
 │ [Overlays]    │                 PREVIEW                      │ (context-aware)   │

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Substring Video Studio",
+  "productName": "AI Video Studio",
   "version": "0.1.0",
   "identifier": "com.lcwd.studio",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Substring Video Studio",
+        "title": "AI Video Studio",
         "width": 1600,
         "height": 1000,
         "minWidth": 1200,

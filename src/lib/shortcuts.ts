@@ -26,7 +26,7 @@ export interface Shortcut {
   keys: string[];
   /** Handled by a key chord (K held + J/L); shown in the sheet, not matched by `matches`. */
   chord?: boolean;
-  /** Not a Camtasia shortcut (Substring Video Studio addition). */
+  /** Not a Camtasia shortcut (AI Video Studio addition). */
   extra?: boolean;
 }
 
