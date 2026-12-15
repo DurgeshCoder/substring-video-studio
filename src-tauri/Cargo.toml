@@ -1,6 +1,6 @@
 [package]
 name = "lcwd-studio"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI Video Studio — local-first lecture editor"
 authors = ["LCWD"]
 edition = "2024"

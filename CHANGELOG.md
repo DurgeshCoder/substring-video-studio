@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (2026-12-15)
+## 0.2.0 (2026-12-15)
 ### Added — editing
 - Background music: a Music track under the lecture audio. Add an MP3/M4A/WAV/FLAC/OGG/AIFF file (File → Add background music…, the + on the Music track, or ⌘⇧M), drag to move, drag edges to trim, set volume (default 20 %, under the voice), fade in/out, mute or remove. The export mixes it under the normalized lecture audio and follows the lecture fades; the music file is only read.
 - Preview speed: watch and edit at 1.25×, 1.5× or 2× (buttons next to the play controls, View → Preview speed, Shift+. / Shift+,). Only the preview plays faster; the export is unchanged.
